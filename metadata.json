@@ -1,0 +1,6 @@
+{
+  "name": "RÉGIMEN",
+  "description": "Clasificador de régimen de mercado cripto (alcista, bajista, en rango o en transición) sobre datos de OKX en 15m, 1H, 4H y 1D.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
