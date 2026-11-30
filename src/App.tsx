@@ -18,7 +18,15 @@ import {
 } from './config';
 import { analyzeCandles } from './engine/analyze';
 import { generateDemoCandles } from './engine/demo';
-import { loadLiveLog, trackLiveClose, type LogReadResult } from './engine/log';
+import {
+  appendLiveLogToFile,
+  clearLiveLogFile,
+  loadLiveLog,
+  loadLiveLogFromFile,
+  tamperLiveLogFile,
+  trackLiveClose,
+  type LogReadResult,
+} from './engine/log';
 import { freshness } from './filters/freshness';
 import {
   fetch500Candles,
@@ -34,9 +42,10 @@ import {
   type TimeframeCandleBucket,
 } from './okx/store';
 import {
-  clearMarketCollection,
+  clearMarketCollectionFile,
   loadMarketCollection,
-  recordMarketScan,
+  loadMarketCollectionFromFile,
+  recordMarketScanToFile,
   type MarketCollectionState,
 } from './radar/collector';
 import { loadRadarUniverse, runRadarScan } from './radar/scanner';
@@ -182,6 +191,7 @@ export default function App() {
   const autoScanMinutesRef = useRef(autoScanMinutes);
   const collectEnabledRef = useRef(collectEnabled);
   const radarNextScanAtRef = useRef(radarNextScanAt);
+  const marketCollectionRef = useRef(marketCollection);
   const radarConfigRef = useRef({
     scanTf: radarScanTf,
     limit: radarLimit,
@@ -199,14 +209,19 @@ export default function App() {
   autoScanMinutesRef.current = autoScanMinutes;
   collectEnabledRef.current = collectEnabled;
   radarNextScanAtRef.current = radarNextScanAt;
+  marketCollectionRef.current = marketCollection;
   radarConfigRef.current = {
     scanTf: radarScanTf,
     limit: radarLimit,
     includeNonCrypto: radarIncludeNonCrypto,
   };
 
-  const refreshLog = useCallback(() => {
-    setLogState(loadLiveLog());
+  const handleTamperLogTest = useCallback(() => {
+    void tamperLiveLogFile().then(setLogState);
+  }, []);
+
+  const handleClearLog = useCallback(() => {
+    void clearLiveLogFile().then(setLogState);
   }, []);
 
   const pushAlert = useCallback((item: AlertItem) => {
@@ -263,9 +278,19 @@ export default function App() {
           isDemo: false,
           jumpLambda: jumpLambdaRef.current,
         });
-        setLogState(readResult);
+        setLogState((prev) => ({
+          ...readResult,
+          filePath: prev.filePath ?? 'data/regimen-registro.jsonl',
+        }));
         if (added.length > 0) {
           regimenRegistry.emit('close', added[0]);
+          void appendLiveLogToFile(added).then((res) => {
+            if (res.ok && res.filePath) {
+              setLogState((prev) => ({ ...prev, filePath: res.filePath }));
+            } else if (!res.ok && res.error) {
+              setLogState((prev) => ({ ...prev, storageError: res.error ?? null }));
+            }
+          });
         }
 
         const latest = summary.latest;
@@ -522,10 +547,12 @@ export default function App() {
     [processClosedAnalysis, reloadTimeframeHistory]
   );
 
-  // Initial load & Titán RegimenAPI installation
+  // Initial load & Titán RegimenAPI installation + load local files from disk
   useEffect(() => {
     installWindowRegimenAPI();
     void loadInstrument('BTC-USDT-SWAP');
+    void loadLiveLogFromFile().then(setLogState);
+    void loadMarketCollectionFromFile().then(setMarketCollection);
 
     return () => {
       generationRef.current += 1;
@@ -699,12 +726,15 @@ export default function App() {
         const finishedAt = Date.now();
         setRadarLastScanAt(finishedAt);
         if (collectEnabledRef.current && collectedItems.length > 0) {
-          const updated = recordMarketScan({
-            items: collectedItems,
-            tf: scanTf,
-            isDemo: usedDemoFlag,
-            scannedAt: finishedAt,
-          });
+          const updated = await recordMarketScanToFile(
+            {
+              items: collectedItems,
+              tf: scanTf,
+              isDemo: usedDemoFlag,
+              scannedAt: finishedAt,
+            },
+            marketCollectionRef.current
+          );
           setMarketCollection(updated);
         }
       }
@@ -904,7 +934,8 @@ export default function App() {
         {activeTab === 'registro' && (
           <Log
             logState={logState}
-            onRefreshLog={refreshLog}
+            onTamperTest={handleTamperLogTest}
+            onClearLog={handleClearLog}
             currentAnalysisByKey={currentAnalysisByKey}
             isDemo={isDemo}
           />
@@ -932,7 +963,7 @@ export default function App() {
             collection={marketCollection}
             onStartScan={() => void startRadarScan()}
             onStopScan={stopRadarScan}
-            onClearCollection={() => setMarketCollection(clearMarketCollection())}
+            onClearCollection={() => void clearMarketCollectionFile().then(setMarketCollection)}
             onSelectInstrument={(id, tf) => {
               setActiveTab('estado');
               void loadInstrument(id, tf);

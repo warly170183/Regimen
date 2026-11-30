@@ -1,7 +1,6 @@
 import React, { useMemo } from 'react';
 import { REGIME_META } from '../config';
 import {
-  clearLiveLog,
   exportLogCsv,
   exportLogJsonl,
   summarizeLiveLog,
@@ -12,7 +11,8 @@ import { formatDateTime, formatNum, formatPrice, formatSigned, formatTf, formatV
 
 interface LogProps {
   logState: LogReadResult;
-  onRefreshLog: () => void;
+  onTamperTest: () => void;
+  onClearLog: () => void;
   currentAnalysisByKey: Map<string, AnalysisSummary>;
   isDemo: boolean;
 }
@@ -31,7 +31,8 @@ function downloadFile(content: string, filename: string, mime: string) {
 
 export const Log: React.FC<LogProps> = ({
   logState,
-  onRefreshLog,
+  onTamperTest,
+  onClearLog,
   currentAnalysisByKey,
   isDemo,
 }) => {
@@ -49,21 +50,6 @@ export const Log: React.FC<LogProps> = ({
     [logState.entries]
   );
 
-  const handleTamperTest = () => {
-    try {
-      const raw = window.localStorage.getItem('regimen_live_log_v1');
-      if (!raw) return;
-      const arr = JSON.parse(raw);
-      if (!Array.isArray(arr) || arr.length === 0) return;
-      const mid = Math.floor(arr.length / 2);
-      arr[mid] = { ...arr[mid], close: Number(arr[mid].close) + 12.34 };
-      window.localStorage.setItem('regimen_live_log_v1', JSON.stringify(arr));
-      onRefreshLog();
-    } catch {
-      // Ignore
-    }
-  };
-
   return (
     <div className="space-y-4">
       <section className="rounded-xl border border-white/[0.08] bg-[#111720] p-4 sm:p-5">
@@ -75,6 +61,12 @@ export const Log: React.FC<LogProps> = ({
             <p className="mt-1 text-xs text-slate-400">
               Anota cada cierre real en vivo (≤180 s tras el cierre según hora de OKX). Nunca graba datos simulados. Cada línea lleva una huella encadenada; solo funciona con la página abierta (la grabación continua pertenece a Titán).
             </p>
+            <div className="mt-1.5 text-[11px] font-mono text-slate-400">
+              Destino:{' '}
+              <span className="text-slate-200">
+                {logState.filePath ? logState.filePath : 'Almacenamiento del navegador'}
+              </span>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -221,17 +213,14 @@ export const Log: React.FC<LogProps> = ({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={handleTamperTest}
+                onClick={onTamperTest}
                 className="rounded border border-white/10 px-2.5 py-1 text-[11px] text-slate-400 hover:text-white cursor-pointer"
               >
                 Probar detección de alteración
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  clearLiveLog();
-                  onRefreshLog();
-                }}
+                onClick={onClearLog}
                 className="rounded border border-[#ef5d6c]/30 px-2.5 py-1 text-[11px] text-[#ef5d6c] hover:bg-[#ef5d6c]/10 cursor-pointer"
               >
                 Vaciar registro

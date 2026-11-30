@@ -360,8 +360,14 @@ export const Radar: React.FC<RadarProps> = ({
               Recopilación de mercado ({collection.cycles.length} barridos · {collection.rows.length} lecturas)
             </h3>
             <p className="mt-0.5 text-xs text-slate-400">
-              Instantáneas guardadas en el navegador tras cada escaneo completo para analizar amplitud y cambios de régimen entre activos.
+              Instantáneas guardadas tras cada escaneo completo para analizar amplitud y cambios de régimen entre activos.
             </p>
+            <div className="mt-1 text-[11px] font-mono text-slate-400">
+              Archivo local:{' '}
+              <span className="text-slate-200">
+                {collection.filePath ? collection.filePath : 'Almacenamiento del navegador'}
+              </span>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">

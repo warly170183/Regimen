@@ -60,21 +60,40 @@ export interface LogReadResult {
   chainBroken: boolean;
   brokenAtIndex: number | null;
   storageError: string | null;
+  filePath?: string | null;
 }
 
 export function loadLiveLog(): LogReadResult {
   if (typeof window === 'undefined' || !window.localStorage) {
-    return { entries: [], chainBroken: false, brokenAtIndex: null, storageError: 'Almacenamiento no disponible' };
+    return {
+      entries: [],
+      chainBroken: false,
+      brokenAtIndex: null,
+      storageError: 'Almacenamiento no disponible',
+      filePath: null,
+    };
   }
 
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      return { entries: [], chainBroken: false, brokenAtIndex: null, storageError: null };
+      return {
+        entries: [],
+        chainBroken: false,
+        brokenAtIndex: null,
+        storageError: null,
+        filePath: null,
+      };
     }
     const parsed = JSON.parse(raw) as LiveLogEntry[];
     if (!Array.isArray(parsed)) {
-      return { entries: [], chainBroken: true, brokenAtIndex: 0, storageError: null };
+      return {
+        entries: [],
+        chainBroken: true,
+        brokenAtIndex: 0,
+        storageError: null,
+        filePath: null,
+      };
     }
     const check = verifyLogChain(parsed);
     return {
@@ -82,6 +101,7 @@ export function loadLiveLog(): LogReadResult {
       chainBroken: !check.valid,
       brokenAtIndex: check.brokenAtIndex,
       storageError: null,
+      filePath: null,
     };
   } catch (err) {
     return {
@@ -89,8 +109,94 @@ export function loadLiveLog(): LogReadResult {
       chainBroken: true,
       brokenAtIndex: 0,
       storageError: err instanceof Error ? err.message : 'Error leyendo el registro',
+      filePath: null,
     };
   }
+}
+
+export async function loadLiveLogFromFile(): Promise<LogReadResult> {
+  try {
+    const res = await fetch('/api/storage/log');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = (await res.json()) as {
+      ok: boolean;
+      filePath?: string;
+      entries?: LiveLogEntry[];
+      error?: string;
+    };
+    if (!data.ok || !Array.isArray(data.entries)) {
+      throw new Error(data.error || 'Error leyendo archivo local');
+    }
+    const check = verifyLogChain(data.entries);
+    if (typeof window !== 'undefined' && window.localStorage) {
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data.entries));
+      } catch {
+        // Ignore mirror quota error
+      }
+    }
+    return {
+      entries: data.entries,
+      chainBroken: !check.valid,
+      brokenAtIndex: check.brokenAtIndex,
+      storageError: null,
+      filePath: data.filePath ?? 'data/regimen-registro.jsonl',
+    };
+  } catch {
+    return loadLiveLog();
+  }
+}
+
+export async function appendLiveLogToFile(
+  entries: readonly LiveLogEntry[]
+): Promise<{ ok: boolean; filePath?: string; error?: string }> {
+  if (entries.length === 0) return { ok: true };
+  try {
+    const res = await fetch('/api/storage/log', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entries }),
+    });
+    const data = (await res.json()) as {
+      ok: boolean;
+      filePath?: string;
+      error?: string;
+    };
+    if (!res.ok || !data.ok) {
+      return { ok: false, error: data.error || `HTTP ${res.status}` };
+    }
+    return { ok: true, filePath: data.filePath };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Error guardando en archivo local',
+    };
+  }
+}
+
+export async function tamperLiveLogFile(): Promise<LogReadResult> {
+  try {
+    const res = await fetch('/api/storage/log/tamper-test', { method: 'POST' });
+    if (res.ok) {
+      return await loadLiveLogFromFile();
+    }
+  } catch {
+    // Fallback to localStorage tamper test
+  }
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr) && arr.length > 0) {
+        const mid = Math.floor(arr.length / 2);
+        arr[mid] = { ...arr[mid], close: Number(arr[mid].close) + 12.34 };
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(arr));
+      }
+    }
+  } catch {
+    // Ignore
+  }
+  return loadLiveLog();
 }
 
 export function verifyLogChain(entries: readonly LiveLogEntry[]): {
@@ -129,6 +235,25 @@ export function clearLiveLog(): void {
   if (typeof window !== 'undefined' && window.localStorage) {
     window.localStorage.removeItem(STORAGE_KEY);
   }
+}
+
+export async function clearLiveLogFile(): Promise<LogReadResult> {
+  clearLiveLog();
+  try {
+    const res = await fetch('/api/storage/log', { method: 'DELETE' });
+    if (res.ok) {
+      return {
+        entries: [],
+        chainBroken: false,
+        brokenAtIndex: null,
+        storageError: null,
+        filePath: 'data/regimen-registro.jsonl',
+      };
+    }
+  } catch {
+    // Ignore if offline
+  }
+  return loadLiveLog();
 }
 
 /**
