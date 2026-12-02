@@ -6,13 +6,12 @@ import {
   generateOscillatingRangeSeries,
   generateTrendSeries,
 } from './demo';
-import { computeEntryHash, simulateTamper, verifyLogChain } from './log';
 import { validate } from './validate';
 import { hmmFilter } from '../filters/hmm';
 import { jumpStates } from '../filters/jump';
 import { exhaustionAt } from '../filters/exhaustion';
 import { exportCollectionCsv, exportCollectionJsonl } from '../radar/collector';
-import type { CollectedMarketRow, LiveLogEntry } from '../types';
+import type { CollectedMarketRow } from '../types';
 
 describe('Motor RÉGIMEN — Criterios de aceptación Fase 1', () => {
   it('clasifica más del 90 % de velas en 40 series de tendencia alcista y bajista de 500 velas', () => {
@@ -157,72 +156,6 @@ describe('Filtros y validación — Fases 4, 5, 6 y 9', () => {
     expect(sumPct).toBeCloseTo(100, 4);
     expect(report.conf3.groups.length).toBe(3);
     expect(report.extras.length).toBeGreaterThan(5);
-  });
-
-  it('registro en vivo detecta edición o borrado de línea intermedia (cadena rota)', () => {
-    const makeEntry = (id: string, prevHash: string, close: number): LiveLogEntry => {
-      const base: Omit<LiveLogEntry, 'hash' | 'prevHash'> = {
-        id,
-        kind: 'close',
-        instId: 'BTC-USDT-SWAP',
-        tf: '15m',
-        openTs: 1_700_000_000_000,
-        recordedAt: 1_700_000_001_000,
-        state: 'rango',
-        prevState: 'transicion',
-        close,
-        atr: 120,
-        confluence: 65,
-        strength: 35,
-        direction: 0,
-        volatility: 'normal',
-        engineVersion: '1.0.0',
-        exhaustion: false,
-        hmmLabel: 'rango',
-        hmmProb: 0.78,
-        jumpState: 'rango',
-        jumpLambda: 0.3,
-      };
-      const payload = JSON.stringify([
-        base.id,
-        base.kind,
-        base.instId,
-        base.tf,
-        base.openTs,
-        base.recordedAt,
-        base.state,
-        base.prevState,
-        base.close,
-        base.atr,
-        base.confluence,
-        base.strength,
-        base.direction,
-        base.volatility,
-        base.engineVersion,
-        base.exhaustion,
-        base.hmmLabel,
-        base.hmmProb,
-        base.jumpState,
-        base.jumpLambda,
-      ]);
-      return { ...base, prevHash, hash: computeEntryHash(payload, prevHash) };
-    };
-
-    const e1 = makeEntry('1', 'GENESIS', 90000);
-    const e2 = makeEntry('2', e1.hash, 90100);
-    const e3 = makeEntry('3', e2.hash, 90200);
-
-    expect(verifyLogChain([e1, e2, e3]).valid).toBe(true);
-    // La prueba de alteración trabaja sobre una copia
-    const original = [e1, e2, e3];
-    expect(simulateTamper(original)?.detected).toBe(true);
-    expect(original[1].close).toBe(90100);
-    expect(verifyLogChain(original).valid).toBe(true);
-    // Tamper middle entry
-    const tampered = [e1, { ...e2, close: 99999 }, e3];
-    expect(verifyLogChain(tampered).valid).toBe(false);
-    // Delete middle entry
-    expect(verifyLogChain([e1, e3]).valid).toBe(false);
   });
 
   it('exporta filas de recopilación de mercado en JSONL y CSV', () => {

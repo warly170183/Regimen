@@ -7,53 +7,11 @@ import type {
   Timeframe,
 } from '../types';
 
-const STORAGE_KEY = 'regimen_live_log_v1';
+// Cierres pendientes de guardar. El archivo del servidor es la única fuente del registro.
+const OUTBOX_KEY = 'regimen_log_outbox_v2';
+const FILE_PATH = 'data/regimen-registro.jsonl';
 
-/**
- * Deterministic 64-bit FNV-1a + mixing hash in hex for append-only chain integrity.
- * Runs synchronously in pure TypeScript without external crypto dependencies.
- */
-export function computeEntryHash(payload: string, prevHash: string): string {
-  let h1 = 0x811c9dc5;
-  let h2 = 0x01000193;
-  const input = `${prevHash}|${payload}`;
-  for (let i = 0; i < input.length; i++) {
-    const ch = input.charCodeAt(i);
-    h1 ^= ch;
-    h1 = Math.imul(h1, 0x01000193) >>> 0;
-    h2 ^= ch + (i & 0xff);
-    h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
-  }
-  return (
-    h1.toString(16).padStart(8, '0') +
-    h2.toString(16).padStart(8, '0')
-  );
-}
-
-function canonicalPayload(entry: Omit<LiveLogEntry, 'hash' | 'prevHash'>): string {
-  return JSON.stringify([
-    entry.id,
-    entry.kind,
-    entry.instId,
-    entry.tf,
-    entry.openTs,
-    entry.recordedAt,
-    entry.state,
-    entry.prevState,
-    entry.close,
-    entry.atr,
-    entry.confluence,
-    entry.strength,
-    entry.direction,
-    entry.volatility,
-    entry.engineVersion,
-    entry.exhaustion,
-    entry.hmmLabel,
-    entry.hmmProb,
-    entry.jumpState,
-    entry.jumpLambda,
-  ]);
-}
+export type LogDraft = Omit<LiveLogEntry, 'hash' | 'prevHash'>;
 
 export interface LogReadResult {
   entries: LiveLogEntry[];
@@ -61,199 +19,126 @@ export interface LogReadResult {
   brokenAtIndex: number | null;
   storageError: string | null;
   filePath?: string | null;
+  pending: number;
 }
 
-export function loadLiveLog(): LogReadResult {
-  if (typeof window === 'undefined' || !window.localStorage) {
-    return {
-      entries: [],
-      chainBroken: false,
-      brokenAtIndex: null,
-      storageError: 'Almacenamiento no disponible',
-      filePath: null,
-    };
-  }
-
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      return {
-        entries: [],
-        chainBroken: false,
-        brokenAtIndex: null,
-        storageError: null,
-        filePath: null,
-      };
-    }
-    const parsed = JSON.parse(raw) as LiveLogEntry[];
-    if (!Array.isArray(parsed)) {
-      return {
-        entries: [],
-        chainBroken: true,
-        brokenAtIndex: 0,
-        storageError: null,
-        filePath: null,
-      };
-    }
-    const check = verifyLogChain(parsed);
-    return {
-      entries: parsed,
-      chainBroken: !check.valid,
-      brokenAtIndex: check.brokenAtIndex,
-      storageError: null,
-      filePath: null,
-    };
-  } catch (err) {
-    return {
-      entries: [],
-      chainBroken: true,
-      brokenAtIndex: 0,
-      storageError: err instanceof Error ? err.message : 'Error leyendo el registro',
-      filePath: null,
-    };
-  }
+interface LogResponse {
+  ok: boolean;
+  error?: string;
+  filePath?: string;
+  entries: LiveLogEntry[];
+  chainBroken: boolean;
+  brokenAtIndex: number | null;
 }
 
-export async function loadLiveLogFromFile(): Promise<LogReadResult> {
+let outboxMemory: LogDraft[] = [];
+
+function readOutbox(): LogDraft[] {
   try {
-    const res = await fetch('/api/storage/log');
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = (await res.json()) as {
-      ok: boolean;
-      filePath?: string;
-      entries?: LiveLogEntry[];
-      error?: string;
-    };
-    if (!data.ok || !Array.isArray(data.entries)) {
-      throw new Error(data.error || 'Error leyendo archivo local');
-    }
-    const check = verifyLogChain(data.entries);
-    if (typeof window !== 'undefined' && window.localStorage) {
-      try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data.entries));
-      } catch {
-        // Ignore mirror quota error
-      }
-    }
-    return {
-      entries: data.entries,
-      chainBroken: !check.valid,
-      brokenAtIndex: check.brokenAtIndex,
-      storageError: null,
-      filePath: data.filePath ?? 'data/regimen-registro.jsonl',
-    };
+    const raw = window.localStorage.getItem(OUTBOX_KEY);
+    const parsed = raw ? (JSON.parse(raw) as LogDraft[]) : [];
+    return Array.isArray(parsed) ? parsed : outboxMemory;
   } catch {
-    return loadLiveLog();
+    return outboxMemory;
   }
 }
 
-export async function appendLiveLogToFile(
-  entries: readonly LiveLogEntry[]
-): Promise<{ ok: boolean; filePath?: string; error?: string }> {
-  if (entries.length === 0) return { ok: true };
+function writeOutbox(drafts: LogDraft[]): void {
+  outboxMemory = drafts;
   try {
-    const res = await fetch('/api/storage/log', {
+    window.localStorage.setItem(OUTBOX_KEY, JSON.stringify(drafts));
+  } catch {
+    // Sin almacenamiento: los pendientes quedan en memoria
+  }
+}
+
+let lastKnown: LogReadResult = {
+  entries: [],
+  chainBroken: false,
+  brokenAtIndex: null,
+  storageError: null,
+  filePath: FILE_PATH,
+  pending: 0,
+};
+
+export function initialLogState(): LogReadResult {
+  return lastKnown;
+}
+
+async function request<T = LogResponse>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, init);
+  const data = (await res.json()) as T & { ok: boolean; error?: string };
+  if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+function remember(data: LogResponse): LogReadResult {
+  lastKnown = {
+    entries: data.entries,
+    chainBroken: data.chainBroken,
+    brokenAtIndex: data.brokenAtIndex,
+    storageError: null,
+    filePath: data.filePath ?? FILE_PATH,
+    pending: readOutbox().length,
+  };
+  return lastKnown;
+}
+
+function failed(err: unknown): LogReadResult {
+  lastKnown = {
+    ...lastKnown,
+    storageError: err instanceof Error ? err.message : 'Sin conexión con el servidor',
+    pending: readOutbox().length,
+  };
+  return lastKnown;
+}
+
+let clientChain: Promise<unknown> = Promise.resolve();
+
+function serialized(task: () => Promise<LogReadResult>): Promise<LogReadResult> {
+  const result = clientChain.then(task).catch(failed);
+  clientChain = result;
+  return result;
+}
+
+/** Envía lo pendiente (si lo hay) y devuelve el registro del servidor. */
+export function syncLog(): Promise<LogReadResult> {
+  return serialized(async () => {
+    const batch = readOutbox();
+    if (batch.length === 0) return remember(await request('/api/storage/log'));
+
+    const data = await request('/api/storage/log', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ entries }),
+      body: JSON.stringify({ entries: batch }),
     });
-    const data = (await res.json()) as {
-      ok: boolean;
-      filePath?: string;
-      error?: string;
-    };
-    if (!res.ok || !data.ok) {
-      return { ok: false, error: data.error || `HTTP ${res.status}` };
-    }
-    return { ok: true, filePath: data.filePath };
-  } catch (err) {
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : 'Error guardando en archivo local',
-    };
-  }
+    const sent = new Set(batch.map((d) => d.id));
+    writeOutbox(readOutbox().filter((d) => !sent.has(d.id)));
+    return remember(data);
+  });
 }
 
-/**
- * Prueba de detección sobre una copia en memoria: no escribe en disco ni en el navegador.
- */
-export function simulateTamper(entries: readonly LiveLogEntry[]): {
-  detected: boolean;
-  alteredIndex: number;
-  brokenAtIndex: number | null;
-} | null {
-  if (entries.length === 0) return null;
-  const alteredIndex = Math.floor(entries.length / 2);
-  const copy = entries.map((e, i) =>
-    i === alteredIndex ? { ...e, close: Number(e.close) + 12.34 } : e
-  );
-  const check = verifyLogChain(copy);
-  return { detected: !check.valid, alteredIndex, brokenAtIndex: check.brokenAtIndex };
+export function clearLog(): Promise<LogReadResult> {
+  return serialized(async () => {
+    const data = await request('/api/storage/log', { method: 'DELETE' });
+    writeOutbox([]);
+    return remember(data);
+  });
 }
 
-export function verifyLogChain(entries: readonly LiveLogEntry[]): {
-  valid: boolean;
-  brokenAtIndex: number | null;
-} {
-  let expectedPrev = 'GENESIS';
-  for (let i = 0; i < entries.length; i++) {
-    const e = entries[i];
-    if (e.prevHash !== expectedPrev) {
-      return { valid: false, brokenAtIndex: i };
-    }
-    const { hash, prevHash, ...rest } = e;
-    const computed = computeEntryHash(canonicalPayload(rest), prevHash);
-    if (hash !== computed) {
-      return { valid: false, brokenAtIndex: i };
-    }
-    expectedPrev = hash;
-  }
-  return { valid: true, brokenAtIndex: null };
-}
-
-function saveLiveLog(entries: readonly LiveLogEntry[]): string | null {
-  if (typeof window === 'undefined' || !window.localStorage) {
-    return 'Almacenamiento local no disponible';
-  }
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
-    return null;
-  } catch (err) {
-    return err instanceof Error ? err.message : 'No se pudo guardar en el navegador';
-  }
-}
-
-export function clearLiveLog(): void {
-  if (typeof window !== 'undefined' && window.localStorage) {
-    window.localStorage.removeItem(STORAGE_KEY);
-  }
-}
-
-export async function clearLiveLogFile(): Promise<LogReadResult> {
-  clearLiveLog();
-  try {
-    const res = await fetch('/api/storage/log', { method: 'DELETE' });
-    if (res.ok) {
-      return {
-        entries: [],
-        chainBroken: false,
-        brokenAtIndex: null,
-        storageError: null,
-        filePath: 'data/regimen-registro.jsonl',
-      };
-    }
-  } catch {
-    // Ignore if offline
-  }
-  return loadLiveLog();
+export function checkTamperDetection() {
+  return request<{
+    ok: boolean;
+    result: { detected: boolean; alteredIndex: number; brokenAtIndex: number | null } | null;
+  }>('/api/storage/log/tamper-check', { method: 'POST' }).then((d) => d.result);
 }
 
 /**
  * Append-only live candle tracker:
  * - Never records simulated/demo data.
  * - Only records if candle closed <= 180s ago according to OKX server time.
- * - Never overwrites or deletes existing lines.
  * - Appends follow-up close lines at +5, +10, +20 bars for previously logged entries.
+ * Queues the new drafts; call `syncLog` to persist them.
  */
 export function trackLiveClose(params: {
   instId: string;
@@ -263,13 +148,9 @@ export function trackLiveClose(params: {
   serverNowMs: number;
   isDemo: boolean;
   jumpLambda: number;
-}): {
-  added: LiveLogEntry[];
-  readResult: LogReadResult;
-} {
-  const readResult = loadLiveLog();
+}): LogDraft[] {
   if (params.isDemo || !params.analysis.sufficient || !params.analysis.latest) {
-    return { added: [], readResult };
+    return [];
   }
 
   const tfMs = TIMEFRAME_MAP[params.tf].durationMs;
@@ -277,20 +158,16 @@ export function trackLiveClose(params: {
   const closeTs = latestBar.ts + tfMs;
   const ageMs = params.serverNowMs - closeTs;
 
-  const entries = [...readResult.entries];
-  const added: LiveLogEntry[] = [];
+  const outbox = readOutbox();
+  const entries: LogDraft[] = [...lastKnown.entries, ...outbox];
+  const added: LogDraft[] = [];
   const existingIds = new Set(entries.map((e) => e.id));
 
-  let prevHash = entries.length > 0 ? entries[entries.length - 1].hash : 'GENESIS';
-
-  const appendEntry = (base: Omit<LiveLogEntry, 'hash' | 'prevHash'>) => {
-    if (existingIds.has(base.id)) return;
-    const hash = computeEntryHash(canonicalPayload(base), prevHash);
-    const full: LiveLogEntry = { ...base, prevHash, hash };
-    entries.push(full);
-    added.push(full);
-    existingIds.add(full.id);
-    prevHash = hash;
+  const appendEntry = (draft: LogDraft) => {
+    if (existingIds.has(draft.id)) return;
+    entries.push(draft);
+    added.push(draft);
+    existingIds.add(draft.id);
   };
 
   // 1. Record current live close if within 180s of closing
@@ -363,21 +240,8 @@ export function trackLiveClose(params: {
     }
   }
 
-  let storageError = readResult.storageError;
-  if (added.length > 0) {
-    storageError = saveLiveLog(entries);
-  }
-
-  const check = verifyLogChain(entries);
-  return {
-    added,
-    readResult: {
-      entries,
-      chainBroken: !check.valid,
-      brokenAtIndex: check.brokenAtIndex,
-      storageError,
-    },
-  };
+  if (added.length > 0) writeOutbox([...outbox, ...added]);
+  return added;
 }
 
 export interface LiveLogSummary {

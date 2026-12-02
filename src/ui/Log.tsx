@@ -2,8 +2,8 @@ import React, { useMemo, useState } from 'react';
 import { REGIME_META } from '../config';
 import {
   exportLogCsv,
+  checkTamperDetection,
   exportLogJsonl,
-  simulateTamper,
   summarizeLiveLog,
   type LogReadResult,
 } from '../engine/log';
@@ -66,7 +66,7 @@ export const Log: React.FC<LogProps> = ({
             <div className="mt-1.5 text-[11px] font-mono text-slate-400">
               Destino:{' '}
               <span className="text-slate-200">
-                {logState.filePath ? logState.filePath : 'Almacenamiento del navegador'}
+                {logState.filePath}
               </span>
             </div>
           </div>
@@ -111,7 +111,13 @@ export const Log: React.FC<LogProps> = ({
 
         {logState.storageError && (
           <div className="mt-3 rounded-lg border border-[#ef5d6c]/40 bg-[#ef5d6c]/10 px-3 py-2 text-xs text-[#fca5a5]">
-            No se puede guardar en el navegador: {logState.storageError}
+            Sin acceso al registro del servidor: {logState.storageError}
+          </div>
+        )}
+
+        {logState.pending > 0 && (
+          <div className="mt-3 rounded-lg border border-[#e8b44a]/40 bg-[#e8b44a]/10 px-3 py-2 text-xs text-[#f6d58e]">
+            {logState.pending} líneas pendientes de guardar. Se reintenta automáticamente.
           </div>
         )}
 
@@ -216,13 +222,16 @@ export const Log: React.FC<LogProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  const r = simulateTamper(logState.entries);
-                  if (!r) return;
-                  setTamperResult(
-                    r.detected && r.brokenAtIndex !== null
-                      ? `Prueba sobre una copia: se alteró la línea ${r.alteredIndex + 1} y la cadena se rompió en la línea ${r.brokenAtIndex + 1}. Tu registro no se ha modificado.`
-                      : 'Prueba sobre una copia: la alteración NO se detectó. Tu registro no se ha modificado.'
-                  );
+                  checkTamperDetection()
+                    .then((r) => {
+                      if (!r) return;
+                      setTamperResult(
+                        r.detected && r.brokenAtIndex !== null
+                          ? `Prueba sobre una copia: se alteró la línea ${r.alteredIndex + 1} y la cadena se rompió en la línea ${r.brokenAtIndex + 1}. Tu registro no se ha modificado.`
+                          : 'Prueba sobre una copia: la alteración NO se detectó. Tu registro no se ha modificado.'
+                      );
+                    })
+                    .catch(() => setTamperResult('No se pudo hacer la prueba: sin servidor.'));
                 }}
                 className="rounded border border-white/10 px-2.5 py-1 text-[11px] text-slate-400 hover:text-white cursor-pointer"
               >

@@ -20,10 +20,9 @@ import {
 import { analyzeCandles } from './engine/analyze';
 import { generateDemoCandles } from './engine/demo';
 import {
-  appendLiveLogToFile,
-  clearLiveLogFile,
-  loadLiveLog,
-  loadLiveLogFromFile,
+  clearLog,
+  initialLogState,
+  syncLog,
   trackLiveClose,
   type LogReadResult,
 } from './engine/log';
@@ -147,7 +146,7 @@ export default function App() {
     createEmptyFreshness
   );
 
-  const [logState, setLogState] = useState<LogReadResult>(() => loadLiveLog());
+  const [logState, setLogState] = useState<LogReadResult>(initialLogState);
   const [alerts, setAlerts] = useState<AlertItem[]>(() => loadAlerts());
   const [alertPrefs, setAlertPrefs] = useState<AlertPreferences>(DEFAULT_ALERT_PREFS);
   const [toastAlert, setToastAlert] = useState<AlertItem | null>(null);
@@ -216,7 +215,7 @@ export default function App() {
   };
 
   const handleClearLog = useCallback(() => {
-    void clearLiveLogFile().then(setLogState);
+    void clearLog().then(setLogState);
   }, []);
 
   const pushAlert = useCallback((item: AlertItem) => {
@@ -266,7 +265,7 @@ export default function App() {
 
       if (isLiveCloseEvent && !isDemoRef.current && summary.sufficient && summary.latest) {
         const nowServer = getServerNowMs();
-        const { added, readResult } = trackLiveClose({
+        const added = trackLiveClose({
           instId: targetInst,
           tf,
           closedCandles,
@@ -275,19 +274,9 @@ export default function App() {
           isDemo: false,
           jumpLambda: jumpLambdaRef.current,
         });
-        setLogState((prev) => ({
-          ...readResult,
-          filePath: prev.filePath ?? 'data/regimen-registro.jsonl',
-        }));
         if (added.length > 0) {
           regimenRegistry.emit('close', added[0]);
-          void appendLiveLogToFile(added).then((res) => {
-            if (res.ok && res.filePath) {
-              setLogState((prev) => ({ ...prev, filePath: res.filePath }));
-            } else if (!res.ok && res.error) {
-              setLogState((prev) => ({ ...prev, storageError: res.error ?? null }));
-            }
-          });
+          void syncLog().then(setLogState);
         }
 
         const latest = summary.latest;
@@ -522,7 +511,7 @@ export default function App() {
   useEffect(() => {
     installWindowRegimenAPI();
     void loadInstrument('BTC-USDT-SWAP');
-    void loadLiveLogFromFile().then(setLogState);
+    void syncLog().then(setLogState);
     void loadMarketCollectionFromFile().then(setMarketCollection);
 
     return () => {
@@ -604,6 +593,13 @@ export default function App() {
     freshnessMap,
     loadInstrument,
   ]);
+
+  // Reintenta los cierres que no se pudieron guardar
+  useEffect(() => {
+    if (logState.pending === 0) return;
+    const timer = window.setInterval(() => void syncLog().then(setLogState), 30_000);
+    return () => window.clearInterval(timer);
+  }, [logState.pending]);
 
   // Freshness check every 5s against OKX server time
   useEffect(() => {

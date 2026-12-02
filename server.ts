@@ -2,6 +2,7 @@ import express, { type Request, type Response } from 'express';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createLogStore } from './server/logStore.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -91,66 +92,37 @@ async function startServer() {
   app.use(express.json({ limit: '5mb' }));
 
   // Live Log API (data/regimen-registro.jsonl)
-  app.get('/api/storage/log', async (_req: Request, res: Response) => {
-    try {
-      const entries = await readJsonl<Record<string, unknown>>(LOG_FILE);
-      res.json({
-        ok: true,
-        filePath: 'data/regimen-registro.jsonl',
-        entries,
-      });
-    } catch (err) {
-      res.status(500).json({
-        ok: false,
-        error: err instanceof Error ? err.message : 'Error leyendo archivo local',
-      });
-    }
-  });
+  const logStore = createLogStore(LOG_FILE);
+  const logRoute =
+    (action: (req: Request) => Promise<object>) => async (req: Request, res: Response) => {
+      try {
+        res.json({ ok: true, filePath: 'data/regimen-registro.jsonl', ...(await action(req)) });
+      } catch (err) {
+        res.status(500).json({
+          ok: false,
+          error: err instanceof Error ? err.message : 'Error en el archivo del registro',
+        });
+      }
+    };
+
+  app.get('/api/storage/log', logRoute(() => logStore.read()));
 
   app.post('/api/storage/log', async (req: Request, res: Response) => {
-    try {
-      const body = req.body as { entries?: unknown };
-      if (!Array.isArray(body?.entries)) {
-        res.status(400).json({ ok: false, error: 'Se requiere un arreglo entries' });
-        return;
-      }
-
-      const incoming = body.entries.filter(
-        (e): e is Record<string, unknown> =>
-          isValidRecord(e) && typeof e.id === 'string' && typeof e.hash === 'string'
-      );
-
-      const existing = await readJsonl<Record<string, unknown>>(LOG_FILE);
-      const existingIds = new Set(existing.map((e) => String(e.id)));
-      const toAppend = incoming.filter((e) => !existingIds.has(String(e.id)));
-
-      await appendJsonl(LOG_FILE, toAppend);
-
-      res.json({
-        ok: true,
-        filePath: 'data/regimen-registro.jsonl',
-        appended: toAppend.length,
-        total: existing.length + toAppend.length,
-      });
-    } catch (err) {
-      res.status(500).json({
-        ok: false,
-        error: err instanceof Error ? err.message : 'Error escribiendo archivo local',
-      });
+    const body = req.body as { entries?: unknown };
+    const entries = body?.entries;
+    if (!Array.isArray(entries)) {
+      res.status(400).json({ ok: false, error: 'Se requiere un arreglo entries' });
+      return;
     }
+    await logRoute(() => logStore.append(entries))(req, res);
   });
 
-  app.delete('/api/storage/log', async (_req: Request, res: Response) => {
-    try {
-      await writeJsonl(LOG_FILE, []);
-      res.json({ ok: true, filePath: 'data/regimen-registro.jsonl' });
-    } catch (err) {
-      res.status(500).json({
-        ok: false,
-        error: err instanceof Error ? err.message : 'Error vaciando archivo local',
-      });
-    }
-  });
+  app.post(
+    '/api/storage/log/tamper-check',
+    logRoute(async () => ({ result: await logStore.simulateTamper() }))
+  );
+
+  app.delete('/api/storage/log', logRoute(() => logStore.clear()));
 
   // Radar Market Collection API (data/regimen-radar-ciclos.jsonl & data/regimen-radar.jsonl)
   app.get('/api/storage/radar', async (_req: Request, res: Response) => {
