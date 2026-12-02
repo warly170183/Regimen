@@ -23,7 +23,6 @@ import {
   clearLiveLogFile,
   loadLiveLog,
   loadLiveLogFromFile,
-  tamperLiveLogFile,
   trackLiveClose,
   type LogReadResult,
 } from './engine/log';
@@ -215,10 +214,6 @@ export default function App() {
     limit: radarLimit,
     includeNonCrypto: radarIncludeNonCrypto,
   };
-
-  const handleTamperLogTest = useCallback(() => {
-    void tamperLiveLogFile().then(setLogState);
-  }, []);
 
   const handleClearLog = useCallback(() => {
     void clearLiveLogFile().then(setLogState);
@@ -934,7 +929,6 @@ export default function App() {
         {activeTab === 'registro' && (
           <Log
             logState={logState}
-            onTamperTest={handleTamperLogTest}
             onClearLog={handleClearLog}
             currentAnalysisByKey={currentAnalysisByKey}
             isDemo={isDemo}

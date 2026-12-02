@@ -14,6 +14,7 @@ import {
   formatUsdCompact,
   formatVolatility,
 } from './format';
+import { ConfirmButton } from './ConfirmButton';
 
 interface RadarProps {
   scanTf: Timeframe;
@@ -400,13 +401,12 @@ export const Radar: React.FC<RadarProps> = ({
               Exportar CSV
             </button>
             {collection.rows.length > 0 && (
-              <button
-                type="button"
-                onClick={onClearCollection}
+              <ConfirmButton
+                label="Vaciar"
+                confirmLabel="Pulsa otra vez para borrar"
+                onConfirm={onClearCollection}
                 className="min-h-[36px] rounded-lg border border-[#ef5d6c]/30 px-3 py-1.5 text-xs text-[#ef5d6c] hover:bg-[#ef5d6c]/10 cursor-pointer"
-              >
-                Vaciar
-              </button>
+              />
             )}
           </div>
         </div>

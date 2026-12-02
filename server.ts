@@ -112,26 +112,6 @@ async function startServer() {
     }
   });
 
-  app.post('/api/storage/log/tamper-test', async (_req: Request, res: Response) => {
-    try {
-      const existing = await readJsonl<Record<string, unknown>>(LOG_FILE);
-      if (existing.length === 0) {
-        res.status(400).json({ ok: false, error: 'El archivo está vacío' });
-        return;
-      }
-      const mid = Math.floor(existing.length / 2);
-      const curClose = Number(existing[mid].close ?? 0);
-      existing[mid] = { ...existing[mid], close: curClose + 12.34 };
-      await writeJsonl(LOG_FILE, existing);
-      res.json({ ok: true, entries: existing });
-    } catch (err) {
-      res.status(500).json({
-        ok: false,
-        error: err instanceof Error ? err.message : 'Error en prueba de alteración',
-      });
-    }
-  });
-
   app.delete('/api/storage/log', async (_req: Request, res: Response) => {
     try {
       await writeJsonl(LOG_FILE, []);

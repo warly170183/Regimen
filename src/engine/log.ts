@@ -174,29 +174,21 @@ export async function appendLiveLogToFile(
   }
 }
 
-export async function tamperLiveLogFile(): Promise<LogReadResult> {
-  try {
-    const res = await fetch('/api/storage/log/tamper-test', { method: 'POST' });
-    if (res.ok) {
-      return await loadLiveLogFromFile();
-    }
-  } catch {
-    // Fallback to localStorage tamper test
-  }
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const arr = JSON.parse(raw);
-      if (Array.isArray(arr) && arr.length > 0) {
-        const mid = Math.floor(arr.length / 2);
-        arr[mid] = { ...arr[mid], close: Number(arr[mid].close) + 12.34 };
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(arr));
-      }
-    }
-  } catch {
-    // Ignore
-  }
-  return loadLiveLog();
+/**
+ * Prueba de detección sobre una copia en memoria: no escribe en disco ni en el navegador.
+ */
+export function simulateTamper(entries: readonly LiveLogEntry[]): {
+  detected: boolean;
+  alteredIndex: number;
+  brokenAtIndex: number | null;
+} | null {
+  if (entries.length === 0) return null;
+  const alteredIndex = Math.floor(entries.length / 2);
+  const copy = entries.map((e, i) =>
+    i === alteredIndex ? { ...e, close: Number(e.close) + 12.34 } : e
+  );
+  const check = verifyLogChain(copy);
+  return { detected: !check.valid, alteredIndex, brokenAtIndex: check.brokenAtIndex };
 }
 
 export function verifyLogChain(entries: readonly LiveLogEntry[]): {

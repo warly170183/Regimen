@@ -1,17 +1,18 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { REGIME_META } from '../config';
 import {
   exportLogCsv,
   exportLogJsonl,
+  simulateTamper,
   summarizeLiveLog,
   type LogReadResult,
 } from '../engine/log';
 import type { AnalysisSummary } from '../types';
+import { ConfirmButton } from './ConfirmButton';
 import { formatDateTime, formatNum, formatPrice, formatSigned, formatTf, formatVolatility } from './format';
 
 interface LogProps {
   logState: LogReadResult;
-  onTamperTest: () => void;
   onClearLog: () => void;
   currentAnalysisByKey: Map<string, AnalysisSummary>;
   isDemo: boolean;
@@ -31,11 +32,12 @@ function downloadFile(content: string, filename: string, mime: string) {
 
 export const Log: React.FC<LogProps> = ({
   logState,
-  onTamperTest,
   onClearLog,
   currentAnalysisByKey,
   isDemo,
 }) => {
+  const [tamperResult, setTamperResult] = useState<string | null>(null);
+
   const summary = useMemo(
     () => summarizeLiveLog(logState.entries, currentAnalysisByKey),
     [logState.entries, currentAnalysisByKey]
@@ -213,21 +215,37 @@ export const Log: React.FC<LogProps> = ({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={onTamperTest}
+                onClick={() => {
+                  const r = simulateTamper(logState.entries);
+                  if (!r) return;
+                  setTamperResult(
+                    r.detected && r.brokenAtIndex !== null
+                      ? `Prueba sobre una copia: se alteró la línea ${r.alteredIndex + 1} y la cadena se rompió en la línea ${r.brokenAtIndex + 1}. Tu registro no se ha modificado.`
+                      : 'Prueba sobre una copia: la alteración NO se detectó. Tu registro no se ha modificado.'
+                  );
+                }}
                 className="rounded border border-white/10 px-2.5 py-1 text-[11px] text-slate-400 hover:text-white cursor-pointer"
               >
                 Probar detección de alteración
               </button>
-              <button
-                type="button"
-                onClick={onClearLog}
+              <ConfirmButton
+                label="Vaciar registro"
+                confirmLabel="Pulsa otra vez para borrar"
+                onConfirm={() => {
+                  setTamperResult(null);
+                  onClearLog();
+                }}
                 className="rounded border border-[#ef5d6c]/30 px-2.5 py-1 text-[11px] text-[#ef5d6c] hover:bg-[#ef5d6c]/10 cursor-pointer"
-              >
-                Vaciar registro
-              </button>
+              />
             </div>
           )}
         </div>
+
+        {tamperResult && (
+          <p role="status" className="mt-3 text-xs text-amber-200">
+            {tamperResult}
+          </p>
+        )}
 
         {recentCloses.length === 0 ? (
           <p className="mt-3 text-xs text-slate-400">

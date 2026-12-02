@@ -6,7 +6,7 @@ import {
   generateOscillatingRangeSeries,
   generateTrendSeries,
 } from './demo';
-import { computeEntryHash, verifyLogChain } from './log';
+import { computeEntryHash, simulateTamper, verifyLogChain } from './log';
 import { validate } from './validate';
 import { hmmFilter } from '../filters/hmm';
 import { jumpStates } from '../filters/jump';
@@ -194,6 +194,11 @@ describe('Filtros y validación — Fases 4, 5, 6 y 9', () => {
     const e3 = makeEntry('3', e2.hash, 90200);
 
     expect(verifyLogChain([e1, e2, e3]).valid).toBe(true);
+    // La prueba de alteración trabaja sobre una copia
+    const original = [e1, e2, e3];
+    expect(simulateTamper(original)?.detected).toBe(true);
+    expect(original[1].close).toBe(90100);
+    expect(verifyLogChain(original).valid).toBe(true);
     // Tamper middle entry
     const tampered = [e1, { ...e2, close: 99999 }, e3];
     expect(verifyLogChain(tampered).valid).toBe(false);
