@@ -56,10 +56,38 @@ function isValidRecord(obj: unknown): obj is Record<string, unknown> {
   return typeof obj === 'object' && obj !== null && !Array.isArray(obj);
 }
 
+// Por defecto solo se atiende al propio ordenador
+const DEFAULT_HOST = '127.0.0.1';
+const LOCAL_NAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+function isLocalUrl(url: string): boolean {
+  try {
+    return LOCAL_NAMES.has(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
 async function startServer() {
   await ensureDataDir();
 
   const app = express();
+  const host = process.env.HOST || DEFAULT_HOST;
+  const localOnly = host === DEFAULT_HOST || host === 'localhost' || host === '::1';
+
+  // Rechaza Host u Origin ajenos: evita que otra web use el navegador para llegar al servidor
+  if (localOnly) {
+    app.use((req, res, next) => {
+      const { host: hostHeader, origin } = req.headers;
+      const hostOk = hostHeader !== undefined && isLocalUrl(`http://${hostHeader}`);
+      const originOk = origin === undefined || isLocalUrl(origin);
+      if (!hostOk || !originOk) {
+        res.status(403).json({ ok: false, error: 'Solo se admiten peticiones locales' });
+        return;
+      }
+      next();
+    });
+  }
   app.use(express.json({ limit: '5mb' }));
 
   // Live Log API (data/regimen-registro.jsonl)
@@ -212,8 +240,11 @@ async function startServer() {
   }
 
   const port = Number(process.env.PORT || 3000);
-  app.listen(port, '0.0.0.0', () => {
-    console.log(`RÉGIMEN servidor local activo en http://0.0.0.0:${port}`);
+  app.listen(port, host, () => {
+    console.log(`RÉGIMEN activo en http://${localOnly ? 'localhost' : host}:${port}`);
+    if (!localOnly) {
+      console.warn('AVISO: HOST abre el servidor a otros equipos sin ningún control de acceso.');
+    }
   });
 }
 
