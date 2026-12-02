@@ -83,6 +83,25 @@ describe('Motor RÉGIMEN — Criterios de aceptación Fase 1', () => {
     expect(res.latest).toBeNull();
   });
 
+  it('la misma vela da el mismo resultado aunque cambie la primera vela cargada', () => {
+    const all = generateOscillatingRangeSeries(4000, 5);
+    const full = analyzeCandles(all, { tf: '1H', fromListing: true });
+    const cut = analyzeCandles(all.slice(700), { tf: '1H', fromListing: false });
+
+    expect(cut.bars.length).toBeGreaterThan(1000);
+    const offset = full.bars.findIndex((b) => b.ts === cut.bars[0].ts);
+    expect(offset).toBeGreaterThanOrEqual(0);
+    cut.bars.forEach((bar, i) => {
+      const ref = full.bars[offset + i];
+      expect(ref.ts).toBe(bar.ts);
+      expect(ref.state).toBe(bar.state);
+      expect(ref.strength).toBe(bar.strength);
+      expect(ref.direction).toBe(bar.direction);
+      expect(full.jumpSeries[offset + i].state).toBe(cut.jumpSeries[i].state);
+      expect(full.hmmSeries[offset + i]?.probability).toBe(cut.hmmSeries[i]?.probability);
+    });
+  });
+
   it('ignora velas sin confirmar (confirm: false)', () => {
     const base = generateDemoCandles('SOL-USDT-SWAP', '15m', 260);
     const withUnconfirmed = [

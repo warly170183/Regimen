@@ -399,7 +399,9 @@ export function summarizeLiveLog(
   entries: readonly LiveLogEntry[],
   currentAnalysisByKey: Map<string, AnalysisSummary>
 ): LiveLogSummary {
-  const closes = entries.filter((e) => e.kind === 'close');
+  const closes = entries.filter(
+    (e) => e.kind === 'close' && e.engineVersion === ENGINE_VERSION
+  );
   const followups = entries.filter((e) => e.kind === 'followup');
 
   const closeByKey = new Map<string, number>();

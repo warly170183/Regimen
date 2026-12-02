@@ -11,6 +11,7 @@ import {
 } from './alerts/alerts';
 import { installWindowRegimenAPI, regimenRegistry } from './api';
 import {
+  BLOCK_SIZE,
   DEFAULT_JUMP_LAMBDA,
   ENGINE_VERSION,
   FRESHNESS_THRESHOLDS,
@@ -28,8 +29,8 @@ import {
 } from './engine/log';
 import { freshness } from './filters/freshness';
 import {
-  fetch500Candles,
   getServerNowMs,
+  loadCandles,
   NetworkFailureError,
   OkxApiError,
   syncServerTime,
@@ -52,7 +53,6 @@ import type {
   AlertItem,
   AnalysisSummary,
   AutoScanInterval,
-  Candle,
   ConnectionMode,
   FreshnessStatus,
   RadarItem,
@@ -250,12 +250,14 @@ export default function App() {
     (
       targetInst: string,
       tf: Timeframe,
-      closedCandles: Candle[],
+      bucket: TimeframeCandleBucket,
       prevAnalysis: AnalysisSummary | null,
       isLiveCloseEvent: boolean
     ) => {
+      const { closedCandles, fromListing } = bucket;
       const summary = analyzeCandles(closedCandles, {
         tf,
+        fromListing,
         jumpLambda: jumpLambdaRef.current,
         includeHmm: true,
       });
@@ -338,15 +340,25 @@ export default function App() {
       if (reloadingGapRef.current.has(tf)) return;
       reloadingGapRef.current.add(tf);
       try {
-        const candles = await fetch500Candles(targetInst, tf, abortRef.current?.signal);
+        const current = bucketsRef.current[tf];
+        const history = await loadCandles(targetInst, tf, {
+          barsBack: BLOCK_SIZE,
+          cached: { candles: current.closedCandles, fromListing: current.fromListing },
+          signal: abortRef.current?.signal,
+        });
         if (gen !== generationRef.current || targetInst !== instIdRef.current) return;
         const nowServer = getServerNowMs();
-        const merged = mergeCandlesIntoBucket(createEmptyBucket(), candles, tf, nowServer);
+        const merged = mergeCandlesIntoBucket(
+          createEmptyBucket(history.fromListing),
+          history.candles,
+          tf,
+          nowServer
+        );
         setBuckets((prev) => ({ ...prev, [tf]: merged.bucket }));
         processClosedAnalysis(
           targetInst,
           tf,
-          merged.bucket.closedCandles,
+          merged.bucket,
           analysesRef.current[tf],
           false
         );
@@ -405,7 +417,7 @@ export default function App() {
           for (const tfCfg of TIMEFRAMES) {
             const demoCandles = generateDemoCandles(normalized, tfCfg.id, 500, now);
             const merged = mergeCandlesIntoBucket(
-              createEmptyBucket(),
+              createEmptyBucket(true),
               demoCandles,
               tfCfg.id,
               now
@@ -414,7 +426,7 @@ export default function App() {
             processClosedAnalysis(
               normalized,
               tfCfg.id,
-              merged.bucket.closedCandles,
+              merged.bucket,
               null,
               false
             );
@@ -425,77 +437,41 @@ export default function App() {
         }
       }
 
-      // Load 500 candles sequentially via single 110ms queue for all 4 timeframes
-      let initialApiError: OkxApiError | null = null;
-      let initialNetFailure = false;
+      // Load the block history sequentially for all 4 timeframes
+      let loadError: string | null = null;
 
       for (const tfCfg of TIMEFRAMES) {
         if (gen !== generationRef.current || ac.signal.aborted) return;
         try {
-          const candles = await fetch500Candles(normalized, tfCfg.id, ac.signal);
+          const history = await loadCandles(normalized, tfCfg.id, {
+            barsBack: BLOCK_SIZE,
+            signal: ac.signal,
+          });
           if (gen !== generationRef.current || ac.signal.aborted) return;
 
           const nowServer = getServerNowMs();
           const merged = mergeCandlesIntoBucket(
-            createEmptyBucket(),
-            candles,
+            createEmptyBucket(history.fromListing),
+            history.candles,
             tfCfg.id,
             nowServer
           );
           setBuckets((prev) => ({ ...prev, [tfCfg.id]: merged.bucket }));
-          processClosedAnalysis(
-            normalized,
-            tfCfg.id,
-            merged.bucket.closedCandles,
-            null,
-            false
-          );
+          processClosedAnalysis(normalized, tfCfg.id, merged.bucket, null, false);
           setLoadingTfs((prev) => ({ ...prev, [tfCfg.id]: false }));
         } catch (err) {
           if (err instanceof DOMException && err.name === 'AbortError') return;
-          setLoadingTfs((prev) => ({ ...prev, [tfCfg.id]: false }));
-          if (err instanceof OkxApiError) {
-            initialApiError = err;
-            break;
-          }
-          if (err instanceof NetworkFailureError) {
-            initialNetFailure = true;
-            break;
-          }
+          loadError =
+            err instanceof Error ? err.message : 'Descarga de histórico incompleta';
+          break;
         }
       }
 
       if (gen !== generationRef.current || ac.signal.aborted) return;
 
-      if (initialApiError) {
-        setErrorMessage(initialApiError.message);
+      if (loadError) {
+        setErrorMessage(loadError);
         setConnectionMode('error');
-        return;
-      }
-
-      if (initialNetFailure) {
-        setIsDemo(true);
-        setConnectionMode('demo');
-        const now = Date.now();
-        const nextBuckets = createEmptyBuckets();
-        for (const tfCfg of TIMEFRAMES) {
-          const demoCandles = generateDemoCandles(normalized, tfCfg.id, 500, now);
-          const merged = mergeCandlesIntoBucket(
-            createEmptyBucket(),
-            demoCandles,
-            tfCfg.id,
-            now
-          );
-          nextBuckets[tfCfg.id] = merged.bucket;
-          processClosedAnalysis(
-            normalized,
-            tfCfg.id,
-            merged.bucket.closedCandles,
-            null,
-            false
-          );
-        }
-        setBuckets(nextBuckets);
         setLoadingTfs(createLoadingMap(false));
         return;
       }
@@ -521,7 +497,7 @@ export default function App() {
             processClosedAnalysis(
               normalized,
               tf,
-              res.bucket.closedCandles,
+              res.bucket,
               prevAnalysis,
               true
             );
@@ -565,7 +541,7 @@ export default function App() {
         processClosedAnalysis(
           instIdRef.current,
           tfCfg.id,
-          bucket.closedCandles,
+          bucket,
           analysesRef.current[tfCfg.id],
           false
         );

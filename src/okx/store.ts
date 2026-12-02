@@ -1,4 +1,5 @@
-import { TIMEFRAME_MAP } from '../config';
+import { BLOCK_SIZE, TIMEFRAME_MAP } from '../config';
+import { blockAnchorTs, blockOf } from '../engine/blocks';
 import type { Candle, Timeframe } from '../types';
 
 export interface TimeframeCandleBucket {
@@ -6,14 +7,16 @@ export interface TimeframeCandleBucket {
   formingCandle: Candle | null;
   lastClosedTs: number | null;
   lastReceivedAt: number | null;
+  fromListing: boolean;
 }
 
-export function createEmptyBucket(): TimeframeCandleBucket {
+export function createEmptyBucket(fromListing = false): TimeframeCandleBucket {
   return {
     closedCandles: [],
     formingCandle: null,
     lastClosedTs: null,
     lastReceivedAt: null,
+    fromListing,
   };
 }
 
@@ -88,11 +91,14 @@ export function mergeCandlesIntoBucket(
     gapDetected = true;
   }
 
-  // Cap memory to latest 800 closed candles for live workspace
-  const trimmedClosed =
-    mergedClosed.length > 800
-      ? mergedClosed.slice(mergedClosed.length - 800)
-      : mergedClosed;
+  // Conserva desde el ancla del bloque anterior al actual
+  const newestTs = lastClosedTs ?? 0;
+  const keepFrom = blockAnchorTs(
+    blockOf(newestTs - BLOCK_SIZE * tfMs, tf),
+    tf
+  );
+  const trimmedClosed = mergedClosed.filter((c) => c.ts >= keepFrom);
+  const fromListing = bucket.fromListing && trimmedClosed.length === mergedClosed.length;
 
   return {
     bucket: {
@@ -101,6 +107,7 @@ export function mergeCandlesIntoBucket(
       lastClosedTs:
         trimmedClosed.length > 0 ? trimmedClosed[trimmedClosed.length - 1].ts : null,
       lastReceivedAt: receivedAtMs,
+      fromListing,
     },
     newClosed: newClosed.sort((a, b) => a.ts - b.ts),
     gapDetected,

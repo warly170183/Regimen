@@ -1,10 +1,8 @@
-import { DEFAULT_JUMP_LAMBDA } from '../config';
-import { computeExhaustionIndices } from '../filters/exhaustion';
-import { hmmFilter } from '../filters/hmm';
-import { jumpStates } from '../filters/jump';
+import { DEFAULT_JUMP_LAMBDA, OKX_CONFIG } from '../config';
 import type {
   BarAnalysis,
   Candle,
+  AnalysisSummary,
   ConfirmationReport,
   ExtraFilterRow,
   HorizonComparison,
@@ -13,7 +11,7 @@ import type {
   Timeframe,
   ValidationReport,
 } from '../types';
-import { runClassification } from './classify';
+import { analyzeCandles, type AnalyzeOptions } from './analyze';
 
 const HORIZONS: Array<5 | 10 | 20> = [5, 10, 20];
 
@@ -125,10 +123,12 @@ function measureForwardAtr(
 
 function evaluateConfirmation(
   closedCandles: readonly Candle[],
-  confirmN: number
-): { report: ConfirmationReport; bars: BarAnalysis[] } {
-  const summary = runClassification(closedCandles, { confirmN });
-  const bars = summary.bars;
+  confirmN: number,
+  options: AnalyzeOptions
+): { report: ConfirmationReport; bars: BarAnalysis[]; analysis: AnalysisSummary } {
+  const analysis = analyzeCandles(closedCandles, { ...options, confirmN });
+  // Se miden como máximo las últimas 3000 velas clasificadas
+  const bars = analysis.bars.slice(-OKX_CONFIG.VALIDATION_TARGET_CANDLES);
   const totalBars = bars.length;
 
   const counts: Record<RegimeState, number> = {
@@ -263,14 +263,15 @@ function evaluateConfirmation(
       groups,
     },
     bars,
+    analysis,
   };
 }
 
-export function validateExtras(
+function validateExtras(
   closedCandles: readonly Candle[],
   bars: readonly BarAnalysis[],
-  tf: Timeframe,
-  jumpLambda = DEFAULT_JUMP_LAMBDA
+  analysis: AnalysisSummary,
+  jumpLambda: number
 ): ExtraFilterRow[] {
   if (bars.length === 0) return [];
 
@@ -309,7 +310,7 @@ export function validateExtras(
   });
 
   // 1. Exhaustion (new onset bars or active bars)
-  const exhSet = new Set(computeExhaustionIndices(bars));
+  const exhSet = new Set(analysis.exhaustionIndices);
   const exhBull: number[] = [];
   const exhBear: number[] = [];
   for (let i = 0; i < bars.length; i++) {
@@ -322,7 +323,7 @@ export function validateExtras(
   }
 
   // 2. HMM coincide / discrepa on regime transitions
-  const hmmRes = hmmFilter(closedCandles, bars, tf);
+  const hmmRes = analysis.hmmSeries.slice(-bars.length);
   const hmmCoincideBull: number[] = [];
   const hmmDiscrepaBull: number[] = [];
   const hmmCoincideBear: number[] = [];
@@ -348,7 +349,7 @@ export function validateExtras(
   }
 
   // 3. Jump penalty (experimental) state changes
-  const jSeries = jumpStates(bars, jumpLambda);
+  const jSeries = analysis.jumpSeries.slice(-bars.length);
   const jumpBull: number[] = [];
   const jumpBear: number[] = [];
   const jumpRange: number[] = [];
@@ -391,23 +392,25 @@ export function validateExtras(
 
 /**
  * Runs complete validation report (confirmation 3, confirmation 5, and extra filters)
- * on up to 3000 closed candles.
+ * on up to 3000 classified candles.
  */
 export function validate(
   candles: readonly Candle[],
   instId: string,
   tf: Timeframe,
-  jumpLambda = DEFAULT_JUMP_LAMBDA
+  jumpLambda = DEFAULT_JUMP_LAMBDA,
+  fromListing = true
 ): ValidationReport {
   const closed = candles.filter((c) => c.confirm);
-  const c3 = evaluateConfirmation(closed, 3);
-  const c5 = evaluateConfirmation(closed, 5);
-  const extras = validateExtras(closed, c3.bars, tf, jumpLambda);
+  const base = { tf, jumpLambda, fromListing };
+  const c3 = evaluateConfirmation(closed, 3, { ...base, includeHmm: true });
+  const c5 = evaluateConfirmation(closed, 5, { ...base, includeHmm: false });
+  const extras = validateExtras(closed, c3.bars, c3.analysis, jumpLambda);
 
   return {
     instId,
     tf,
-    closedCount: closed.length,
+    closedCount: c3.bars.length,
     conf3: c3.report,
     conf5: c5.report,
     extras,

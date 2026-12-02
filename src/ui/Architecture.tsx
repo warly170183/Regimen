@@ -24,7 +24,7 @@ const SYSTEM_NODES: Array<{
   {
     id: 'rest',
     title: 'OKX REST',
-    role: 'Histórico (500/3000) y respaldo',
+    role: 'Histórico (2000/4500) y respaldo',
     detail:
       'Cola única secuencial (1 petición cada 110 ms, hasta 3 reintentos). Descarga velas recientes, páginas históricas, tickers y hora del servidor.',
   },

@@ -1,6 +1,10 @@
 import type { RegimeState, Timeframe, TimeframeConfig } from './types';
 
-export const ENGINE_VERSION = '1.0.0';
+export const ENGINE_VERSION = '1.1.0';
+
+// Cálculo por bloques anclados al reloj: la misma vela se calcula siempre desde el mismo punto.
+export const BLOCK_SIZE = 500;
+export const BLOCK_WARMUP = 1000;
 
 export const OKX_CONFIG = {
   REST_BASE: 'https://www.okx.com',
@@ -18,7 +22,6 @@ export const OKX_CONFIG = {
   REST_POLL_INTERVAL_MS: 10_000,
   CANDLE_LIMIT_RECENT: 300,
   CANDLE_LIMIT_HISTORY: 100,
-  INITIAL_TARGET_CANDLES: 500,
   VALIDATION_TARGET_CANDLES: 3000,
 };
 

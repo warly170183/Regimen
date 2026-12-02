@@ -1,4 +1,5 @@
-import { OKX_CONFIG } from '../config';
+import { OKX_CONFIG, TIMEFRAME_MAP } from '../config';
+import { blockAnchorTs, blockOf } from '../engine/blocks';
 import type { Candle, Timeframe } from '../types';
 
 export class OkxApiError extends Error {
@@ -168,66 +169,66 @@ function dedupeAndSortCandles(candles: Candle[]): Candle[] {
   return Array.from(map.values()).sort((a, b) => a.ts - b.ts);
 }
 
-/**
- * Fetches 500 candles (300 recent + 2 pages of 100 history-candles) for initial load.
- */
-export async function fetch500Candles(
-  instId: string,
-  bar: Timeframe,
-  signal?: AbortSignal
-): Promise<Candle[]> {
-  const recent = await fetchRecentCandles(instId, bar, 300, signal);
-  if (recent.length === 0) return [];
-
-  let combined = [...recent];
-  let oldestTs = combined[0].ts;
-
-  for (let page = 0; page < 2; page++) {
-    const hist = await fetchHistoryCandles(instId, bar, oldestTs, 100, signal);
-    if (hist.length === 0) break;
-    combined = dedupeAndSortCandles([...hist, ...combined]);
-    oldestTs = combined[0].ts;
-  }
-
-  return combined;
+export interface CandleHistory {
+  candles: Candle[];
+  /** OKX no tiene velas anteriores a la primera devuelta. */
+  fromListing: boolean;
 }
 
 /**
- * Paginates history-candles up to 3000 closed candles for Validation tab.
+ * Descarga las velas necesarias para calcular desde el bloque que contiene la vela
+ * situada `barsBack` posiciones antes de la última cerrada. Con `cached` solo pide
+ * lo que falta. Cualquier fallo lanza error: nunca devuelve un histórico a medias.
  */
-export async function fetchValidationHistory(
+export async function loadCandles(
   instId: string,
   bar: Timeframe,
-  targetClosed = OKX_CONFIG.VALIDATION_TARGET_CANDLES,
-  onProgress?: (loaded: number, target: number) => void,
-  signal?: AbortSignal
-): Promise<Candle[]> {
-  const recent = await fetchRecentCandles(instId, bar, 300, signal);
-  let combined = dedupeAndSortCandles(recent).filter((c) => c.confirm);
-  onProgress?.(combined.length, targetClosed);
+  options: {
+    barsBack: number;
+    cached?: CandleHistory;
+    onProgress?: (loaded: number, target: number) => void;
+    signal?: AbortSignal;
+  }
+): Promise<CandleHistory> {
+  const { barsBack, cached, onProgress, signal } = options;
+  const recent = await fetchRecentCandles(instId, bar, OKX_CONFIG.CANDLE_LIMIT_RECENT, signal);
+  if (recent.length === 0) return { candles: [], fromListing: false };
 
-  if (combined.length === 0) return [];
-  let oldestTs = combined[0].ts;
-
-  while (combined.length < targetClosed) {
-    if (signal?.aborted) {
-      throw new DOMException('Aborted', 'AbortError');
-    }
-    const hist = await fetchHistoryCandles(instId, bar, oldestTs, 100, signal);
-    const confirmed = hist.filter((c) => c.confirm);
-    if (confirmed.length === 0) break;
-
-    const prevLen = combined.length;
-    combined = dedupeAndSortCandles([...confirmed, ...combined]);
-    onProgress?.(Math.min(combined.length, targetClosed), targetClosed);
-
-    if (combined.length === prevLen || combined[0].ts >= oldestTs) {
-      break;
-    }
-    oldestTs = combined[0].ts;
+  let combined = recent;
+  let fromListing = false;
+  const lastCached = cached?.candles[cached.candles.length - 1];
+  if (cached && lastCached && recent[0].ts <= lastCached.ts) {
+    combined = dedupeAndSortCandles([...cached.candles, ...recent]);
+    fromListing = cached.fromListing;
   }
 
-  return combined.slice(-targetClosed);
+  const latestClosed = [...combined].reverse().find((c) => c.confirm) ?? combined[0];
+  const durationMs = TIMEFRAME_MAP[bar].durationMs;
+  const neededTs = blockAnchorTs(blockOf(latestClosed.ts - barsBack * durationMs, bar), bar);
+  const target = Math.ceil((latestClosed.ts - neededTs) / durationMs) + 1;
+
+  while (!fromListing && combined[0].ts > neededTs) {
+    onProgress?.(Math.min(combined.length, target), target);
+    const oldestTs = combined[0].ts;
+    const hist = await fetchHistoryCandles(
+      instId,
+      bar,
+      oldestTs,
+      OKX_CONFIG.CANDLE_LIMIT_HISTORY,
+      signal
+    );
+    if (hist.length === 0) {
+      fromListing = true;
+      break;
+    }
+    combined = dedupeAndSortCandles([...hist, ...combined]);
+    if (combined[0].ts >= oldestTs) {
+      throw new NetworkFailureError('Descarga de histórico incompleta');
+    }
+  }
+  onProgress?.(Math.min(combined.length, target), target);
+
+  return { candles: combined, fromListing };
 }
 
 export interface OkxTickerRow {

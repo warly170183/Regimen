@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { REGIME_META } from '../config';
 import { generateDemoCandles } from '../engine/demo';
 import { validate } from '../engine/validate';
-import { fetchValidationHistory, NetworkFailureError, OkxApiError } from '../okx/rest';
+import { loadCandles, OkxApiError } from '../okx/rest';
 import type { ConfirmationReport, Timeframe, ValidationReport } from '../types';
 import { formatNum, formatSigned, formatTf } from './format';
 
@@ -33,23 +33,24 @@ export const Validation: React.FC<ValidationProps> = ({
 
     setLoading(true);
     setError(null);
-    setProgress({ loaded: 0, target: 3000 });
+    setProgress({ loaded: 0, target: 4500 });
 
     try {
       let candles;
+      let fromListing = true;
       if (isDemo) {
         candles = generateDemoCandles(instId, tf, 3000);
         setUsedDemo(true);
         setProgress({ loaded: candles.length, target: 3000 });
       } else {
         try {
-          candles = await fetchValidationHistory(
-            instId,
-            tf,
-            3000,
-            (loaded, target) => setProgress({ loaded, target }),
-            ac.signal
-          );
+          const history = await loadCandles(instId, tf, {
+            barsBack: 3000,
+            onProgress: (loaded, target) => setProgress({ loaded, target }),
+            signal: ac.signal,
+          });
+          candles = history.candles;
+          fromListing = history.fromListing;
           setUsedDemo(false);
         } catch (err) {
           if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -58,17 +59,12 @@ export const Validation: React.FC<ValidationProps> = ({
             setLoading(false);
             return;
           }
-          if (err instanceof NetworkFailureError) {
-            candles = generateDemoCandles(instId, tf, 3000);
-            setUsedDemo(true);
-          } else {
-            throw err;
-          }
+          throw err;
         }
       }
 
       if (ac.signal.aborted) return;
-      const res = validate(candles, instId, tf, jumpLambda);
+      const res = validate(candles, instId, tf, jumpLambda, fromListing);
       setReport(res);
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -210,7 +206,7 @@ export const Validation: React.FC<ValidationProps> = ({
                 onClick={() => abortRef.current?.abort()}
                 className="min-h-[40px] rounded-lg border border-[#ef5d6c]/40 bg-[#ef5d6c]/10 px-4 py-2 text-xs font-semibold text-[#ef5d6c] cursor-pointer"
               >
-                Detener ({progress?.loaded ?? 0}/{progress?.target ?? 3000})
+                Detener ({progress?.loaded ?? 0}/{progress?.target ?? 4500})
               </button>
             ) : (
               <button

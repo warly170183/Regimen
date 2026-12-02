@@ -1,11 +1,13 @@
 import { analyzeCandles } from '../engine/analyze';
 import { generateDemoCandles } from '../engine/demo';
 import {
-  fetch500Candles,
   fetchSwapInstruments,
   fetchSwapTickers,
+  loadCandles,
   NetworkFailureError,
+  type CandleHistory,
 } from '../okx/rest';
+import { blockAnchorTs, blockOf } from '../engine/blocks';
 import type { RadarItem, Timeframe } from '../types';
 
 export interface RadarUniverseEntry {
@@ -100,6 +102,32 @@ export async function loadRadarUniverse(
   }
 }
 
+// Velas ya descargadas, para pedir solo las nuevas en escaneos posteriores
+const radarCache = new Map<string, CandleHistory>();
+
+async function loadRadarCandles(
+  instId: string,
+  tf: Timeframe,
+  signal: AbortSignal
+): Promise<CandleHistory> {
+  const key = `${instId}|${tf}`;
+  const history = await loadCandles(instId, tf, {
+    barsBack: 0,
+    cached: radarCache.get(key),
+    signal,
+  });
+  const closed = history.candles.filter((c) => c.confirm);
+  if (closed.length > 0) {
+    const keepFrom = blockAnchorTs(blockOf(closed[closed.length - 1].ts, tf), tf);
+    const kept = closed.filter((c) => c.ts >= keepFrom);
+    radarCache.set(key, {
+      candles: kept,
+      fromListing: history.fromListing && kept.length === closed.length,
+    });
+  }
+  return history;
+}
+
 /**
  * Scans `limit` (20, 40 or 60) USDT-SWAP instruments using 3 workers drawing
  * from a shared queue, feeding every REST request through the shared 110ms queue.
@@ -125,9 +153,9 @@ export async function runRadarScan(params: {
       const target = targets[idx];
 
       try {
-        const candles = params.usedDemo
-          ? generateDemoCandles(target.instId, params.tf, 500)
-          : await fetch500Candles(target.instId, params.tf, params.signal);
+        const { candles, fromListing } = params.usedDemo
+          ? { candles: generateDemoCandles(target.instId, params.tf, 500), fromListing: true }
+          : await loadRadarCandles(target.instId, params.tf, params.signal);
 
         if (params.signal.aborted) break;
 
@@ -139,6 +167,7 @@ export async function runRadarScan(params: {
           tf: params.tf,
           jumpLambda: params.jumpLambda,
           includeHmm: false,
+          fromListing,
         });
 
         completed += 1;

@@ -20,6 +20,7 @@ import {
   computeEMA,
   computeWilderDmiAtr,
 } from './indicators';
+import { splitBlocks, type BlockSegment } from './blocks';
 import { computeRangeBoxAt, computeStructureAt, detectPivots } from './structure';
 import { computeVolatilityAt } from './volatility';
 
@@ -67,13 +68,15 @@ export interface EngineOptions {
   confirmN?: number;
   tf?: Timeframe;
   jumpLambda?: number;
+  /** Las velas empiezan en la primera que existe del instrumento (por defecto, sí). */
+  fromListing?: boolean;
 }
 
 /**
- * Pure TypeScript causal classification engine.
+ * Pure TypeScript causal classification engine over one block segment.
  * Expects ONLY closed candles (`confirm === true`) sorted ascending by `ts`.
  */
-export function runClassification(
+function classifySegment(
   rawCandles: readonly Candle[],
   options: EngineOptions = {}
 ): AnalysisSummary {
@@ -336,4 +339,88 @@ export function runClassification(
     hmmLatest: null,
     hmmSeries: [],
   };
+}
+
+export interface ClassifiedBlock {
+  segment: BlockSegment;
+  summary: AnalysisSummary;
+}
+
+export function classifyBlocks(
+  closed: readonly Candle[],
+  options: EngineOptions = {}
+): ClassifiedBlock[] {
+  return splitBlocks(closed, options.tf ?? '1H', options.fromListing ?? true).map(
+    (segment) => ({ segment, summary: classifySegment(segment.candles, options) })
+  );
+}
+
+/** Une los bloques: de cada uno solo se publican las velas que le pertenecen. */
+export function mergeBlocks(
+  closed: readonly Candle[],
+  parts: readonly ClassifiedBlock[],
+  options: EngineOptions = {}
+): AnalysisSummary {
+  const bars: BarAnalysis[] = [];
+  const pivots: AnalysisSummary['pivots'] = [];
+  const ema20Series: AnalysisSummary['ema20Series'] = [];
+  const ema50Series: AnalysisSummary['ema50Series'] = [];
+  const ema200Series: AnalysisSummary['ema200Series'] = [];
+  const adxSeries: AnalysisSummary['adxSeries'] = [];
+
+  parts.forEach(({ segment, summary }, n) => {
+    const { offset, candles, from, to } = segment;
+    for (const b of summary.bars) {
+      if (b.index >= from && b.index < to) bars.push({ ...b, index: b.index + offset });
+    }
+    // El primer bloque nacido en la salida a cotización dibuja también su calentamiento
+    const drawFrom = n === 0 && segment.fromListing ? 0 : from;
+    const minTs = candles[drawFrom].ts;
+    const maxTs = candles[to - 1].ts;
+    const inRange = (x: { ts: number }) => x.ts >= minTs && x.ts <= maxTs;
+    for (const p of summary.pivots) {
+      if (inRange(p)) pivots.push({ ...p, index: p.index + offset });
+    }
+    ema20Series.push(...summary.ema20Series.filter(inRange));
+    ema50Series.push(...summary.ema50Series.filter(inRange));
+    ema200Series.push(...summary.ema200Series.filter(inRange));
+    adxSeries.push(...summary.adxSeries.filter(inRange));
+  });
+
+  // Sin ninguna vela clasificada: se devuelven las series para poder pintar el gráfico
+  if (bars.length === 0) {
+    const raw = classifySegment(closed, options);
+    return { ...raw, sufficient: false, bars: [], latest: null, stateSeries: [] };
+  }
+
+  return {
+    sufficient: true,
+    closedCount: closed.length,
+    bars,
+    latest: bars[bars.length - 1],
+    pivots,
+    ema20Series,
+    ema50Series,
+    ema200Series,
+    adxSeries,
+    stateSeries: bars.map((b) => ({ ts: b.ts, state: b.state })),
+    exhaustionIndices: [],
+    exhaustionActive: false,
+    jumpSeries: [],
+    jumpLatest: null,
+    hmmLatest: null,
+    hmmSeries: [],
+  };
+}
+
+/**
+ * Causal classification anchored to clock blocks: a given candle yields the same
+ * result regardless of how much earlier history was loaded.
+ */
+export function runClassification(
+  rawCandles: readonly Candle[],
+  options: EngineOptions = {}
+): AnalysisSummary {
+  const closed = rawCandles.filter((c) => c.confirm);
+  return mergeBlocks(closed, classifyBlocks(closed, options), options);
 }
