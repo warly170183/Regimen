@@ -3,7 +3,8 @@
 **Decisión según el criterio fijado de antemano: el régimen NO se usa como filtro, ni en 15m (régimen 1H) ni en 1H (régimen 4H).**
 
 Esto no demuestra que el régimen no sirva: en 1H/4H la diferencia es positiva, pero no se distingue del azar con estos datos.
-La validación B (operaciones TSSMC) sigue pendiente; sin ella tampoco está validado como confirmación.
+La validación B (operaciones TSSMC) se descartó el 2026-12-04 por decisión de Warly: no está validado como confirmación y queda solo como contexto.
+Motivo: un conteo aproximado de señales (BTC, ETH, TRX, SUI; sin mirar resultados) dio 77 en el periodo reservado, con 1 en contra del régimen 1H y 0 en contra del 4H. La muestra no permite concluir.
 
 ## Comprobaciones
 - Sin huecos en las velas descargadas.
