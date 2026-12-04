@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createLogStore } from './server/logStore.ts';
 import { createRadarStore } from './server/radarStore.ts';
+import { createTitanService } from './server/titanSignals.ts';
 import type { CollectedScanCycle } from './src/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -14,6 +15,8 @@ const LOG_FILE = path.join(DATA_DIR, 'regimen-registro.jsonl');
 // Los archivos antiguos del radar (sin hora de vela) se conservan y no se tocan
 const RADAR_CYCLES_FILE = path.join(DATA_DIR, 'regimen-radar-v2-ciclos.jsonl');
 const RADAR_ROWS_FILE = path.join(DATA_DIR, 'regimen-radar-v2.jsonl');
+
+const TITAN_FILE = path.join(DATA_DIR, 'titan-senales.jsonl');
 
 const MAX_RADAR_CYCLES = 500;
 const MAX_RADAR_ROWS = 12000;
@@ -152,6 +155,19 @@ async function startServer() {
     }
   });
 
+  // Señales para Titán: última señal de cada activo y temporalidad
+  const titan = createTitanService(TITAN_FILE);
+  app.get('/api/titan/senales', async (_req: Request, res: Response) => {
+    try {
+      res.json({ ok: true, filePath: 'data/titan-senales.jsonl', ...(await titan.snapshot()) });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Error leyendo las señales',
+      });
+    }
+  });
+
   // Vite dev middleware or production static build
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
@@ -174,6 +190,7 @@ async function startServer() {
     if (!localOnly) {
       console.warn('AVISO: HOST abre el servidor a otros equipos sin ningún control de acceso.');
     }
+    titan.start();
   });
 }
 
