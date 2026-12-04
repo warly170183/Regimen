@@ -16,6 +16,7 @@ import {
 } from 'lightweight-charts';
 import { REGIME_META } from '../config';
 import type { AnalysisSummary, Candle } from '../types';
+import { priceDecimals } from './format';
 
 interface ChartProps {
   closedCandles: readonly Candle[];
@@ -181,6 +182,20 @@ export const Chart: React.FC<ChartProps> = ({
     const combined = formingCandle
       ? [...closedCandles, formingCandle]
       : [...closedCandles];
+
+    // Sin esto el eje usa 2 decimales y los activos baratos pierden los niveles
+    const lastClose = closedCandles[closedCandles.length - 1]?.c;
+    if (lastClose !== undefined) {
+      const precision = priceDecimals(lastClose);
+      const priceFormat = {
+        type: 'price' as const,
+        precision,
+        minMove: Number((10 ** -precision).toFixed(precision)),
+      };
+      for (const series of [candleSeries, ema20Series, ema50Series, ema200Series]) {
+        series.applyOptions({ priceFormat });
+      }
+    }
 
     candleSeries.setData(
       combined.map((c) => ({

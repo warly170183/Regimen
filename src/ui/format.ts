@@ -1,12 +1,24 @@
 import { REGIME_META } from '../config';
 import type { RegimeState, Timeframe, VolatilityLabel } from '../types';
 
+/** Decimales del eje del gráfico, según la magnitud del precio. */
+export function priceDecimals(price: number): number {
+  const abs = Math.abs(price);
+  if (!Number.isFinite(abs) || abs === 0 || abs >= 10) return 2;
+  if (abs >= 1) return 4;
+  return Math.min(12, 4 - Math.floor(Math.log10(abs)));
+}
+
 export function formatPrice(price: number): string {
   if (!Number.isFinite(price)) return '—';
   const abs = Math.abs(price);
   if (abs >= 1000) return price.toLocaleString('es-ES', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   if (abs >= 10) return price.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   if (abs >= 1) return price.toLocaleString('es-ES', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+  // Precios muy pequeños: cifras significativas para que no salgan como 0,0000
+  if (abs > 0 && abs < 0.01) {
+    return price.toLocaleString('es-ES', { minimumSignificantDigits: 4, maximumSignificantDigits: 5 });
+  }
   return price.toLocaleString('es-ES', { minimumFractionDigits: 4, maximumFractionDigits: 5 });
 }
 

@@ -42,6 +42,7 @@ export const TIMEFRAME_MAP: Record<Timeframe, TimeframeConfig> = {
 export const PRESET_INSTRUMENTS: Array<{ symbol: string; instId: string }> = [
   { symbol: 'BTC', instId: 'BTC-USDT-SWAP' },
   { symbol: 'ETH', instId: 'ETH-USDT-SWAP' },
+  { symbol: 'TRX', instId: 'TRX-USDT-SWAP' },
   { symbol: 'SOL', instId: 'SOL-USDT-SWAP' },
   { symbol: 'XRP', instId: 'XRP-USDT-SWAP' },
   { symbol: 'SUI', instId: 'SUI-USDT-SWAP' },
