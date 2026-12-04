@@ -1,3 +1,4 @@
+import { ENGINE_VERSION } from '../config';
 import type {
   CollectedMarketRow,
   CollectedScanCycle,
@@ -6,8 +7,8 @@ import type {
   Timeframe,
 } from '../types';
 
-const COLLECTION_ROWS_KEY = 'regimen_market_collection_rows_v1';
-const COLLECTION_CYCLES_KEY = 'regimen_market_collection_cycles_v1';
+const COLLECTION_ROWS_KEY = 'regimen_market_collection_rows_v2';
+const COLLECTION_CYCLES_KEY = 'regimen_market_collection_cycles_v2';
 const MAX_ROWS = 2400;
 const MAX_CYCLES = 120;
 
@@ -75,7 +76,7 @@ export async function loadMarketCollectionFromFile(): Promise<MarketCollectionSt
       cycles: data.cycles,
       rows: data.rows,
       storageError: null,
-      filePath: data.rowsFilePath ?? 'data/regimen-radar.jsonl',
+      filePath: data.rowsFilePath ?? 'data/regimen-radar-v2.jsonl',
     };
   } catch {
     return loadMarketCollection();
@@ -115,6 +116,8 @@ export function buildMarketScanPayload(params: {
       volatility: it.volatility,
       exhaustion: it.exhaustion,
       isDemo: params.isDemo,
+      openTs: it.openTs,
+      engineVersion: ENGINE_VERSION,
     };
   });
 
@@ -130,34 +133,10 @@ export function buildMarketScanPayload(params: {
   return { cycle, rows };
 }
 
-export function recordMarketScan(
-  params: {
-    items: readonly RadarItem[];
-    tf: Timeframe;
-    isDemo: boolean;
-    scannedAt?: number;
-  },
-  prevState?: MarketCollectionState
-): MarketCollectionState {
-  const prev = prevState ?? loadMarketCollection();
-  if (params.items.length === 0) return prev;
-
-  const { cycle, rows: newRows } = buildMarketScanPayload(params);
-  const nextCycles = [cycle, ...prev.cycles].slice(0, MAX_CYCLES);
-  const nextRows = [...newRows, ...prev.rows].slice(0, MAX_ROWS);
-
-  if (typeof window !== 'undefined' && window.localStorage) {
-    try {
-      window.localStorage.setItem(COLLECTION_CYCLES_KEY, JSON.stringify(nextCycles));
-      window.localStorage.setItem(COLLECTION_ROWS_KEY, JSON.stringify(nextRows));
-    } catch {
-      // Ignore mirror quota error if local file succeeds
-    }
-  }
-
-  return { cycles: nextCycles, rows: nextRows, storageError: null, filePath: prev.filePath };
-}
-
+/**
+ * El servidor decide qué lecturas son nuevas; solo esas se añaden a la vista.
+ * Los datos simulados no se guardan.
+ */
 export async function recordMarketScanToFile(
   params: {
     items: readonly RadarItem[];
@@ -167,8 +146,8 @@ export async function recordMarketScanToFile(
   },
   prevState?: MarketCollectionState
 ): Promise<MarketCollectionState> {
-  const updated = recordMarketScan(params, prevState);
-  if (params.items.length === 0) return updated;
+  const prev = prevState ?? loadMarketCollection();
+  if (params.isDemo || params.items.length === 0) return prev;
 
   const { cycle, rows } = buildMarketScanPayload(params);
   try {
@@ -180,22 +159,32 @@ export async function recordMarketScanToFile(
     const data = (await res.json()) as {
       ok: boolean;
       rowsFilePath?: string;
+      added?: CollectedMarketRow[];
       error?: string;
     };
-    if (!res.ok || !data.ok) {
+    if (!res.ok || !data.ok || !Array.isArray(data.added)) {
       return {
-        ...updated,
+        ...prev,
         storageError: data.error || `Error HTTP ${res.status} al guardar archivo local`,
       };
     }
-    return {
-      ...updated,
-      storageError: null,
-      filePath: data.rowsFilePath ?? 'data/regimen-radar.jsonl',
-    };
+    const filePath = data.rowsFilePath ?? 'data/regimen-radar-v2.jsonl';
+    if (data.added.length === 0) return { ...prev, storageError: null, filePath };
+
+    const cycles = [cycle, ...prev.cycles].slice(0, MAX_CYCLES);
+    const nextRows = [...data.added, ...prev.rows].slice(0, MAX_ROWS);
+    if (typeof window !== 'undefined' && window.localStorage) {
+      try {
+        window.localStorage.setItem(COLLECTION_CYCLES_KEY, JSON.stringify(cycles));
+        window.localStorage.setItem(COLLECTION_ROWS_KEY, JSON.stringify(nextRows));
+      } catch {
+        // Ignore mirror quota error
+      }
+    }
+    return { cycles, rows: nextRows, storageError: null, filePath };
   } catch (err) {
     return {
-      ...updated,
+      ...prev,
       storageError:
         err instanceof Error ? err.message : 'No se pudo escribir el archivo local',
     };
@@ -219,7 +208,7 @@ export async function clearMarketCollectionFile(): Promise<MarketCollectionState
         cycles: [],
         rows: [],
         storageError: null,
-        filePath: 'data/regimen-radar.jsonl',
+        filePath: 'data/regimen-radar-v2.jsonl',
       };
     }
   } catch {
@@ -248,6 +237,8 @@ export function exportCollectionCsv(rows: readonly CollectedMarketRow[]): string
     'volatility',
     'exhaustion',
     'isDemo',
+    'openTs',
+    'engineVersion',
   ];
   const lines = rows.map((r) =>
     [
@@ -265,6 +256,8 @@ export function exportCollectionCsv(rows: readonly CollectedMarketRow[]): string
       r.volatility,
       r.exhaustion,
       r.isDemo,
+      r.openTs,
+      r.engineVersion,
     ]
       .map((cell) => `"${String(cell).replace(/"/g, '""')}"`)
       .join(',')

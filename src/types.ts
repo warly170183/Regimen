@@ -235,6 +235,8 @@ export interface RadarItem {
   volatility: VolatilityLabel;
   exhaustion: boolean;
   scannedAt: number;
+  /** Apertura de la vela cerrada analizada. */
+  openTs: number;
 }
 
 export type AutoScanInterval = 0 | 1 | 5;
@@ -254,6 +256,8 @@ export interface CollectedMarketRow {
   volatility: VolatilityLabel;
   exhaustion: boolean;
   isDemo: boolean;
+  openTs: number;
+  engineVersion: string;
 }
 
 export interface CollectedScanCycle {

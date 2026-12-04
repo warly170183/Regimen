@@ -188,6 +188,7 @@ export async function runRadarScan(params: {
               volatility: b.volatility.label,
               exhaustion: analysis.exhaustionActive,
               scannedAt: Date.now(),
+              openTs: b.ts,
             },
             completed,
             total

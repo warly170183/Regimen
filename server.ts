@@ -3,54 +3,23 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createLogStore } from './server/logStore.ts';
+import { createRadarStore } from './server/radarStore.ts';
+import type { CollectedScanCycle } from './src/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const DATA_DIR = path.resolve(__dirname, 'data');
 const LOG_FILE = path.join(DATA_DIR, 'regimen-registro.jsonl');
-const RADAR_CYCLES_FILE = path.join(DATA_DIR, 'regimen-radar-ciclos.jsonl');
-const RADAR_ROWS_FILE = path.join(DATA_DIR, 'regimen-radar.jsonl');
+// Los archivos antiguos del radar (sin hora de vela) se conservan y no se tocan
+const RADAR_CYCLES_FILE = path.join(DATA_DIR, 'regimen-radar-v2-ciclos.jsonl');
+const RADAR_ROWS_FILE = path.join(DATA_DIR, 'regimen-radar-v2.jsonl');
 
 const MAX_RADAR_CYCLES = 500;
 const MAX_RADAR_ROWS = 12000;
 
 async function ensureDataDir(): Promise<void> {
   await fs.mkdir(DATA_DIR, { recursive: true });
-}
-
-async function readJsonl<T>(filePath: string): Promise<T[]> {
-  try {
-    const raw = await fs.readFile(filePath, 'utf-8');
-    const lines = raw.split(/\r?\n/).filter((l) => l.trim().length > 0);
-    const items: T[] = [];
-    for (const line of lines) {
-      try {
-        items.push(JSON.parse(line) as T);
-      } catch {
-        // Keep malformed line detectable if needed; skip invalid JSON
-      }
-    }
-    return items;
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT') return [];
-    throw err;
-  }
-}
-
-async function appendJsonl<T>(filePath: string, items: readonly T[]): Promise<void> {
-  if (items.length === 0) return;
-  await ensureDataDir();
-  const payload = items.map((item) => JSON.stringify(item)).join('\n') + '\n';
-  await fs.appendFile(filePath, payload, 'utf-8');
-}
-
-async function writeJsonl<T>(filePath: string, items: readonly T[]): Promise<void> {
-  await ensureDataDir();
-  const payload =
-    items.length > 0 ? items.map((item) => JSON.stringify(item)).join('\n') + '\n' : '';
-  await fs.writeFile(filePath, payload, 'utf-8');
 }
 
 function isValidRecord(obj: unknown): obj is Record<string, unknown> {
@@ -124,20 +93,19 @@ async function startServer() {
 
   app.delete('/api/storage/log', logRoute(() => logStore.clear()));
 
-  // Radar Market Collection API (data/regimen-radar-ciclos.jsonl & data/regimen-radar.jsonl)
+  const radarStore = createRadarStore(RADAR_ROWS_FILE, RADAR_CYCLES_FILE);
+
+  // Radar Market Collection API (data/regimen-radar-v2-ciclos.jsonl & data/regimen-radar-v2.jsonl)
   app.get('/api/storage/radar', async (_req: Request, res: Response) => {
     try {
-      const [cyclesRaw, rowsRaw] = await Promise.all([
-        readJsonl<Record<string, unknown>>(RADAR_CYCLES_FILE),
-        readJsonl<Record<string, unknown>>(RADAR_ROWS_FILE),
-      ]);
+      const { cycles: cyclesRaw, rows: rowsRaw } = await radarStore.read();
       // Return newest first for UI display
       const cycles = [...cyclesRaw].reverse().slice(0, MAX_RADAR_CYCLES);
       const rows = [...rowsRaw].reverse().slice(0, MAX_RADAR_ROWS);
       res.json({
         ok: true,
-        cyclesFilePath: 'data/regimen-radar-ciclos.jsonl',
-        rowsFilePath: 'data/regimen-radar.jsonl',
+        cyclesFilePath: 'data/regimen-radar-v2-ciclos.jsonl',
+        rowsFilePath: 'data/regimen-radar-v2.jsonl',
         cycles,
         rows,
       });
@@ -156,21 +124,13 @@ async function startServer() {
         res.status(400).json({ ok: false, error: 'Se requiere cycle y rows' });
         return;
       }
-      const validRows = body.rows.filter(
-        (r): r is Record<string, unknown> =>
-          isValidRecord(r) && typeof r.scanId === 'string' && typeof r.instId === 'string'
-      );
-
-      await Promise.all([
-        appendJsonl(RADAR_CYCLES_FILE, [body.cycle]),
-        appendJsonl(RADAR_ROWS_FILE, validRows),
-      ]);
+      const added = await radarStore.append(body.cycle as unknown as CollectedScanCycle, body.rows);
 
       res.json({
         ok: true,
-        cyclesFilePath: 'data/regimen-radar-ciclos.jsonl',
-        rowsFilePath: 'data/regimen-radar.jsonl',
-        appendedRows: validRows.length,
+        cyclesFilePath: 'data/regimen-radar-v2-ciclos.jsonl',
+        rowsFilePath: 'data/regimen-radar-v2.jsonl',
+        added,
       });
     } catch (err) {
       res.status(500).json({
@@ -182,10 +142,7 @@ async function startServer() {
 
   app.delete('/api/storage/radar', async (_req: Request, res: Response) => {
     try {
-      await Promise.all([
-        writeJsonl(RADAR_CYCLES_FILE, []),
-        writeJsonl(RADAR_ROWS_FILE, []),
-      ]);
+      await radarStore.clear();
       res.json({ ok: true });
     } catch (err) {
       res.status(500).json({

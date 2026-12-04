@@ -174,11 +174,14 @@ describe('Filtros y validación — Fases 4, 5, 6 y 9', () => {
       volatility: 'normal',
       exhaustion: false,
       isDemo: false,
+      openTs: 1_699_996_400_000,
+      engineVersion: '1.1.0',
     };
     const jsonl = exportCollectionJsonl([row]);
     expect(JSON.parse(jsonl).instId).toBe('BTC-USDT-SWAP');
     const csv = exportCollectionCsv([row]);
     expect(csv.split('\n').length).toBe(2);
     expect(csv).toContain('"BTC-USDT-SWAP"');
+    expect(csv).toContain('"1699996400000","1.1.0"');
   });
 });

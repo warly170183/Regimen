@@ -120,7 +120,7 @@ export const Radar: React.FC<RadarProps> = ({
               Radar y recopilación automática
             </h2>
             <p className="mt-1 text-xs text-slate-400">
-              Ordenados por volumen 24 h con 3 trabajadores sobre la cola única. Programa escaneos automáticos cada 1 o 5 min y recopila instantáneas mientras la página siga abierta. El orden no es una recomendación.
+              Ordenados por volumen 24 h con 3 trabajadores sobre la cola única. Programa escaneos automáticos cada 1 o 5 min y recopila instantáneas mientras la página siga abierta. Se guarda una lectura por activo, temporalidad y vela cerrada; los datos simulados no se guardan. El orden no es una recomendación.
             </p>
           </div>
 
