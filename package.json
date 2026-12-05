@@ -14,7 +14,8 @@
     "validar": "tsx scripts/validar.ts",
     "icon": "node scripts/make-icon.mjs",
     "desktop": "npm run build && node scripts/build-desktop.mjs",
-    "desktop:dev": "npm run build && node scripts/build-desktop.mjs --stage && electron desktop/main.cjs"
+    "desktop:dev": "npm run build && node scripts/build-desktop.mjs --stage && electron desktop/main.cjs",
+    "release:publish": "node scripts/publish-release.mjs"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",

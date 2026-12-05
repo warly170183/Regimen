@@ -52,6 +52,7 @@ npm start        # compila y sirve la versión de producción
 - `npm run validar`: repite la validación A (descarga datos de OKX).
 - `npm run desktop`: genera la app portable.
 - `npm run desktop:dev`: abre la app de escritorio sin empaquetar.
+- `npm run release:publish`: publica en GitHub la Release `v<versión>` con el `.zip` y el `.exe` de `release/` (antes: `git tag` y `git push origin v<versión>`).
 
 Nota: si se lanza el `.exe` desde la terminal de VS Code, quitar antes la variable
 `ELECTRON_RUN_AS_NODE`, o Electron se cierra sin abrir ventana.
