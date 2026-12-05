@@ -41,22 +41,86 @@ export function loadAlerts(): AlertItem[] {
   }
 }
 
+// El archivo data/alertas.json del servidor es la copia principal (viaja con la carpeta
+// de la app); localStorage solo sirve de caché si el servidor no responde.
+const ALERTS_API = '/api/storage/alerts';
+
+function sendToServer(method: 'PUT' | 'DELETE', body?: object): void {
+  if (typeof fetch === 'undefined') return;
+  void fetch(ALERTS_API, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  }).catch(() => undefined);
+}
+
 export function saveAlerts(alerts: readonly AlertItem[]): void {
+  const list = alerts.slice(0, MAX_ALERTS);
+  sendToServer('PUT', { alerts: list });
   if (typeof window === 'undefined' || !window.localStorage) return;
   try {
-    window.localStorage.setItem(
-      ALERTS_STORAGE_KEY,
-      JSON.stringify(alerts.slice(0, MAX_ALERTS))
-    );
+    window.localStorage.setItem(ALERTS_STORAGE_KEY, JSON.stringify(list));
   } catch {
     // Ignore quota errors
   }
 }
 
 export function clearAlerts(): void {
+  sendToServer('DELETE');
   if (typeof window !== 'undefined' && window.localStorage) {
     window.localStorage.removeItem(ALERTS_STORAGE_KEY);
   }
+}
+
+export function saveAlertPrefs(prefs: AlertPreferences): void {
+  sendToServer('PUT', { prefs });
+}
+
+/** Completa las preferencias guardadas con los valores por defecto (por si faltan claves). */
+export function normalizeAlertPrefs(raw: unknown): AlertPreferences {
+  const p = (typeof raw === 'object' && raw !== null ? raw : {}) as Partial<AlertPreferences>;
+  const bool = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d);
+  const merge = <K extends string>(d: Record<K, boolean>, v: unknown): Record<K, boolean> => {
+    const src = (typeof v === 'object' && v !== null ? v : {}) as Record<string, unknown>;
+    const out = { ...d };
+    for (const k of Object.keys(d) as K[]) out[k] = bool(src[k], d[k]);
+    return out;
+  };
+  return {
+    enabledTypes: merge(DEFAULT_ALERT_PREFS.enabledTypes, p.enabledTypes),
+    enabledTfs: merge(DEFAULT_ALERT_PREFS.enabledTfs, p.enabledTfs),
+    inAppBanner: bool(p.inAppBanner, DEFAULT_ALERT_PREFS.inAppBanner),
+    sound: bool(p.sound, DEFAULT_ALERT_PREFS.sound),
+    browserNotification: bool(p.browserNotification, DEFAULT_ALERT_PREFS.browserNotification),
+  };
+}
+
+/** Lee alertas y preferencias del archivo del servidor. `null` si no responde. */
+export async function fetchStoredAlerts(): Promise<{
+  alerts: AlertItem[];
+  prefs: AlertPreferences | null;
+} | null> {
+  try {
+    const res = await fetch(ALERTS_API);
+    if (!res.ok) return null;
+    const data = (await res.json()) as { ok?: boolean; alerts?: unknown; prefs?: unknown };
+    if (!data.ok) return null;
+    return {
+      alerts: Array.isArray(data.alerts) ? (data.alerts as AlertItem[]).slice(0, MAX_ALERTS) : [],
+      prefs: data.prefs ? normalizeAlertPrefs(data.prefs) : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Une dos historiales sin duplicados, el más reciente primero. */
+export function mergeAlerts(a: readonly AlertItem[], b: readonly AlertItem[]): AlertItem[] {
+  const seen = new Set<string>();
+  return [...a, ...b]
+    .sort((x, y) => y.createdAt - x.createdAt)
+    .filter((x) => (seen.has(x.dedupeKey) ? false : (seen.add(x.dedupeKey), true)))
+    .slice(0, MAX_ALERTS);
 }
 
 export function playAlertBeep(): void {

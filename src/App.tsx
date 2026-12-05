@@ -2,9 +2,12 @@ import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useStat
 import {
   buildDedupeKey,
   DEFAULT_ALERT_PREFS,
+  fetchStoredAlerts,
   formatAlertSummary,
   loadAlerts,
+  mergeAlerts,
   playAlertBeep,
+  saveAlertPrefs,
   saveAlerts,
   sendBrowserNotification,
   type AlertPreferences,
@@ -203,6 +206,25 @@ export default function App() {
   analysesRef.current = analyses;
   alertsRef.current = alerts;
   alertPrefsRef.current = alertPrefs;
+
+  // Al abrir: recupera alertas y preferencias del archivo data/alertas.json (viaja con la app)
+  useEffect(() => {
+    let cancelled = false;
+    void fetchStoredAlerts().then((stored) => {
+      if (cancelled || !stored) return;
+      const merged = mergeAlerts(alertsRef.current, stored.alerts);
+      alertsRef.current = merged;
+      setAlerts(merged);
+      if (merged.length !== stored.alerts.length) saveAlerts(merged);
+      if (stored.prefs) {
+        alertPrefsRef.current = stored.prefs;
+        setAlertPrefs(stored.prefs);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   radarScanningRef.current = radarScanning;
   autoScanMinutesRef.current = autoScanMinutes;
   collectEnabledRef.current = collectEnabled;
@@ -944,7 +966,10 @@ export default function App() {
             analysis={activeAnalysis}
             alerts={alerts}
             prefs={alertPrefs}
-            onUpdatePrefs={setAlertPrefs}
+            onUpdatePrefs={(next) => {
+              setAlertPrefs(next);
+              saveAlertPrefs(next);
+            }}
             onClearAlerts={() => setAlerts([])}
           />
         )}
